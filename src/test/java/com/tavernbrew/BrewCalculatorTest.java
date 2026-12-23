@@ -1,0 +1,165 @@
+package com.tavernbrew;
+
+import com.tavernbrew.aging.BarrelAgingHelper;
+import com.tavernbrew.brewing.BrewCalculator;
+import com.tavernbrew.component.BrewData;
+import com.tavernbrew.config.BrewRecipe;
+import com.tavernbrew.config.ConfigManager;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class BrewCalculatorTest {
+    private final List<BrewRecipe> defaultRecipes = ConfigManager.createDefaultRecipes();
+
+    private BrewRecipe findRecipe(String id) {
+        return defaultRecipes.stream()
+                .filter(r -> r.id.equals(id))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    @Test
+    void exactIngredientsMatchRecipeWithFullAccuracy() {
+        Map<String, Integer> cauldron = Map.of(
+                "minecraft:sweet_berries", 3,
+                "minecraft:sugar", 1,
+                "minecraft:cocoa_beans", 1
+        );
+        Optional<BrewCalculator.RecipeMatch> match = BrewCalculator.matchRecipe(cauldron, defaultRecipes);
+        assertTrue(match.isPresent());
+        assertEquals("mulled_wine", match.get().recipe().id);
+        assertEquals(1.0, match.get().ingredientAccuracy(), 0.001);
+    }
+
+    @Test
+    void unrelatedIngredientsReturnEmptyForSlop() {
+        Map<String, Integer> cauldron = Map.of("minecraft:cobblestone", 5);
+        assertTrue(BrewCalculator.matchRecipe(cauldron, defaultRecipes).isEmpty());
+    }
+
+    @Test
+    void underBrewedAndOverBrewedProduceSlop() {
+        BrewRecipe cider = findRecipe("apple_cider"); // min 25, opt 50, max 95
+        long start = 1_000_000L;
+
+        // 5 seconds < 12.5 hard cutoff -> Slop
+        BrewData under = BrewCalculator.evaluateCauldronBrew(cider, 1.0, start, start + 5, "Steve");
+        assertTrue(under.isSlop());
+        assertEquals(0, under.stars());
+
+        // 200 seconds > 142.5 hard cutoff -> Slop
+        BrewData over = BrewCalculator.evaluateCauldronBrew(cider, 1.0, start, start + 200, "Steve");
+        assertTrue(over.isSlop());
+        assertEquals(0, over.stars());
+    }
+
+    @Test
+    void optimalBrewWithoutAgingReachesFiveStars() {
+        BrewRecipe mulledWine = findRecipe("mulled_wine"); // agingRequired = false, opt = 75
+        long start = 1_000_000L;
+
+        BrewData result = BrewCalculator.evaluateCauldronBrew(mulledWine, 1.0, start, start + 75, "Alex");
+        assertFalse(result.isSlop());
+        assertEquals(100, result.brewQuality());
+        assertEquals(5, result.stars());
+        assertEquals("Alex", result.brewerName());
+        assertTrue(result.finalized());
+    }
+
+    @Test
+    void agingRequiredDrinkCapsInitialStarsAndImprovesInBarrel() {
+        BrewRecipe darkBeer = findRecipe("dark_winter_beer"); // agingRequired = true, preferred = dark_oak, optimalDays = 4
+        long start = 1_000_000L;
+        long daySec = 1200L;
+
+        BrewData fresh = BrewCalculator.evaluateCauldronBrew(darkBeer, 1.0, start, start + 150, "Brewer");
+        assertFalse(fresh.isSlop());
+        assertEquals(3, fresh.stars(), "Aging-required drinks should cap at 3 stars before aging");
+        assertFalse(fresh.finalized());
+
+        // Put into dark_oak barrel for 4 days
+        BrewData inBarrel = fresh.withAgingStarted(start + 200, "dark_oak");
+        assertTrue(inBarrel.isAging());
+
+        BrewData agedPreferred = BrewCalculator.evaluateBarrelAging(
+                inBarrel, darkBeer, start + 200 + (4 * daySec), daySec, "dark_oak"
+        );
+        assertEquals(5, agedPreferred.stars());
+        assertEquals(4 * daySec, agedPreferred.agedSeconds());
+        assertFalse(agedPreferred.isAging());
+        assertTrue(agedPreferred.finalized());
+        assertEquals("Brewer", agedPreferred.brewerName());
+
+        // Same aging in wrong barrel wood (spruce) should score lower
+        BrewData inWrongBarrel = fresh.withAgingStarted(start + 200, "spruce");
+        BrewData agedWrong = BrewCalculator.evaluateBarrelAging(
+                inWrongBarrel, darkBeer, start + 200 + (4 * daySec), daySec, "spruce"
+        );
+        assertTrue(agedWrong.stars() <= agedPreferred.stars());
+    }
+
+    @Test
+    void multiCycleBarrelAgingAccumulatesSeconds() {
+        BrewRecipe mead = findRecipe("mead"); // optimalDays = 3, preferred = oak
+        long daySec = 1200L;
+        long t0 = 5_000_000L;
+
+        BrewData fresh = BrewCalculator.evaluateCauldronBrew(mead, 1.0, t0, t0 + 110, "Nord");
+        BrewData cycle1 = BrewCalculator.evaluateBarrelAging(
+                fresh.withAgingStarted(t0 + 200, "oak"), mead, t0 + 200 + daySec, daySec, "oak"
+        );
+        assertEquals(daySec, cycle1.agedSeconds());
+
+        BrewData cycle2 = BrewCalculator.evaluateBarrelAging(
+                cycle1.withAgingStarted(t0 + 5000, "oak"), mead, t0 + 5000 + (2 * daySec), daySec, "oak"
+        );
+        assertEquals(3 * daySec, cycle2.agedSeconds());
+        assertEquals(5, cycle2.stars());
+    }
+
+    @Test
+    void signKeywordParsingDetectsRussianAndEnglishWoodTypes() {
+        assertEquals("dark_oak", BarrelAgingHelper.parseWoodKeyword("Бочка: Тёмный дуб"));
+        assertEquals("spruce", BarrelAgingHelper.parseWoodKeyword("Еловая выдержка"));
+        assertEquals("oak", BarrelAgingHelper.parseWoodKeyword("Oak Barrel"));
+        assertNull(BarrelAgingHelper.parseWoodKeyword("Просто табличка"));
+    }
+
+    @Test
+    void whiskeyJagermeisterAndLvivskeMatchUnambiguouslyAndAgeToFiveStars() {
+        long daySec = 1200L;
+        long t0 = 10_000_000L;
+
+        // Whiskey
+        Map<String, Integer> whiskeyIng = Map.of("minecraft:wheat", 5, "minecraft:charcoal", 1, "minecraft:sugar", 1);
+        var wMatch = BrewCalculator.matchRecipe(whiskeyIng, defaultRecipes).orElseThrow();
+        assertEquals("whiskey", wMatch.recipe().id);
+        assertEquals(1.0, wMatch.ingredientAccuracy(), 0.001);
+        BrewData wFresh = BrewCalculator.evaluateCauldronBrew(wMatch.recipe(), 1.0, t0, t0 + 170, "Distiller");
+        BrewData wAged = BrewCalculator.evaluateBarrelAging(wFresh.withAgingStarted(t0 + 200, "oak"), wMatch.recipe(), t0 + 200 + 5 * daySec, daySec, "oak");
+        assertEquals(5, wAged.stars());
+
+        // Jagermeister
+        Map<String, Integer> jagerIng = Map.of("minecraft:sweet_berries", 3, "minecraft:fern", 2, "minecraft:honey_bottle", 1, "minecraft:cocoa_beans", 1);
+        var jMatch = BrewCalculator.matchRecipe(jagerIng, defaultRecipes).orElseThrow();
+        assertEquals("jagermeister", jMatch.recipe().id);
+        assertEquals(1.0, jMatch.ingredientAccuracy(), 0.001);
+        BrewData jFresh = BrewCalculator.evaluateCauldronBrew(jMatch.recipe(), 1.0, t0, t0 + 150, "Herbalist");
+        BrewData jAged = BrewCalculator.evaluateBarrelAging(jFresh.withAgingStarted(t0 + 200, "dark_oak"), jMatch.recipe(), t0 + 200 + 4 * daySec, daySec, "dark_oak");
+        assertEquals(5, jAged.stars());
+
+        // Lvivske Rizdvyane
+        Map<String, Integer> lvivIng = Map.of("minecraft:wheat", 4, "minecraft:sweet_berries", 2, "minecraft:cocoa_beans", 1, "minecraft:sugar", 1);
+        var lMatch = BrewCalculator.matchRecipe(lvivIng, defaultRecipes).orElseThrow();
+        assertEquals("lvivske_rizdvyane", lMatch.recipe().id);
+        assertEquals(1.0, lMatch.ingredientAccuracy(), 0.001);
+        BrewData lFresh = BrewCalculator.evaluateCauldronBrew(lMatch.recipe(), 1.0, t0, t0 + 120, "Brewer");
+        BrewData lAged = BrewCalculator.evaluateBarrelAging(lFresh.withAgingStarted(t0 + 200, "spruce"), lMatch.recipe(), t0 + 200 + 3 * daySec, daySec, "spruce");
+        assertEquals(5, lAged.stars());
+    }
+}

@@ -1,0 +1,15 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:milk_bucket",
+    "minecraft:honey_bottle",
+    {
+      "id": "festive_winter:cocoa",
+      "required": false
+    },
+    {
+      "id": "festive_winter:mandarin",
+      "required": false
+    }
+  ]
+}

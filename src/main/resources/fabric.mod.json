@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "tavernbrew",
+  "version": "${version}",
+  "name": "TavernBrew",
+  "description": "Zero-tick server-side brewing and barrel aging mod with Polymer resource pack support.",
+  "icon": "assets/tavernbrew/icon.png",
+  "authors": [
+    "TavernBrew Team"
+  ],
+  "license": "MIT",
+  "environment": "server",
+  "entrypoints": {
+    "main": [
+      "com.tavernbrew.TavernBrewMod"
+    ]
+  },
+  "mixins": [
+    "tavernbrew.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.20.0",
+    "minecraft": "~26.4",
+    "java": ">=25",
+    "fabric-api": "*",
+    "polymer-core": ">=0.19.0",
+    "polymer-resource-pack": ">=0.19.0",
+    "sgui": ">=2.3.0"
+  }
+}

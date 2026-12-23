@@ -1,2 +1,32 @@
-# tavernbrew
-Server-side zero-tick brewing &amp; barrel aging mod for Minecraft 26.4 (Fabric + Polymer + SGUI)
+# TavernBrew (Fabric 26.4 • Server-Side + Polymer)
+
+Строго серверный мод на варку алкоголя, выдержку напитков в бочках и систему опьянения (`BAC`) для **Minecraft 26.4 (Fabric)** под ванильные клиенты с **Polymer** и **SGUI** (Zero-Tick архитектура, бюджет < 0.5–1 мс MSPT на 2 ядрах CPU).
+
+## Возможности
+- **Ленивая варка в котле (0 MSPT):** ванильный котёл с водой над костром/огнём/магмой, закладка ингредиентов ПКМ, расчёт времени варки по timestamp без тиков котла.
+- **Ленивая выдержка в бочках (0 MSPT):** ванильные бочки + табличка с породой дерева, расчёт выдержки и звёздности (`1–5★`) только при открытии/извлечении, поддержка `/tick sprint`.
+- **11 напитков по умолчанию** (настраиваются в `config/tavernbrew/recipes.json`): Глинтвейн, Медовуха, Тёмное зимнее пиво, Эгг-ног, Яблочный сидр, Морозная настойка, Светлое пиво, Эль, Виски, Ягермейстер, Львівське Різдвяне.
+- **Опьянение (`BAC` 0–100) и похмелье:** 1 лёгкий таймер раз в 120 тиков с MSPT-предохранителем (> 35 мс), искажение чата, икота, похмелье после сна, снятие через закуску и теги `#tavernbrew:sobering_food` / `#tavernbrew:hangover_cure` (мягкая интеграция с **Festive Winter**).
+- **Книга рецептов таверны (`tavernbrew:recipe_book`)** и Jappa-текстуры 16×16 через Polymer.
+
+## Команды
+- `/brew recipes` — открыть меню рецептов (SGUI).
+- `/brew book` — получить книгу рецептов таверны.
+- `/brew info` — текущий уровень `BAC` и статус.
+- `/brew give <player> <recipeId> <stars>` — выдать напиток (ОП).
+- `/brew reload` — перезагрузить `config.json` и `recipes.json` (ОП).
+
+## Требования (Server-Side)
+- Minecraft **26.4** (Java 25)
+- Fabric Loader `>= 0.20.1`
+- Fabric API `0.169.4+26.4`
+- Polymer (`polymer-bundled` `0.19.1+26.4.1`)
+- SGUI `2.3.0+26.4`
+
+## Сборка и тесты
+```bash
+# Юнит-тесты + сборка + живые GameTests
+./gradlew clean test build runGametest --no-daemon
+```
+Готовый JAR лежит в `build/libs/tavernbrew-<version>.jar`.
+Ресурспак и готовые релизы публикуются в разделе **Releases**.

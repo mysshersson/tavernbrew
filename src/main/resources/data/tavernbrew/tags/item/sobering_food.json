@@ -1,0 +1,26 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:bread",
+    "minecraft:baked_potato",
+    "minecraft:cooked_beef",
+    "minecraft:cooked_porkchop",
+    "minecraft:golden_apple",
+    {
+      "id": "festive_winter:mandarin",
+      "required": false
+    },
+    {
+      "id": "festive_winter:gingerbread",
+      "required": false
+    },
+    {
+      "id": "festive_winter:candy",
+      "required": false
+    },
+    {
+      "id": "festive_winter:pudding",
+      "required": false
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "item.tavernbrew.brew_drink": "Напиток таверны",
+  "item.tavernbrew.recipe_book": "Книга рецептов таверны",
+  "tag.item.tavernbrew.sobering_food": "Закуска (снижает BAC)",
+  "tag.item.tavernbrew.hangover_cure": "Средство от похмелья",
+  "tavernbrew.cauldron.started": "🔥 Варка началась! Добавлено: %s (%d/%d)",
+  "tavernbrew.cauldron.added": "🫧 В котёл добавлено: %s (%d/%d)",
+  "tavernbrew.cauldron.full": "✖ Котёл переполнен ингредиентами!",
+  "tavernbrew.cauldron.no_heat": "🔥 Под котлом нужен источник тепла (костёр, огонь или магма)!",
+  "tavernbrew.cauldron.bottled": "🍺 Разлито в бутылку: %s",
+  "tavernbrew.bac.status": "🍺 Опьянение (BAC): %d/100 (%s)",
+  "tavernbrew.reload.success": "✦ Конфиг и рецепты TavernBrew перезагружены (%d рецептов)."
+}

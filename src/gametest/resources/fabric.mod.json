@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "tavernbrew-gametest",
+  "version": "1.0.0",
+  "name": "TavernBrew GameTests",
+  "environment": "*",
+  "entrypoints": {
+    "fabric-gametest": [
+      "com.tavernbrew.gametest.TavernBrewGameTests"
+    ]
+  },
+  "depends": {
+    "tavernbrew": "*",
+    "fabric-gametest-api-v1": "*"
+  }
+}

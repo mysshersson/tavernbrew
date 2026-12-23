@@ -1,0 +1,13 @@
+{
+  "item.tavernbrew.brew_drink": "Tavern Drink",
+  "item.tavernbrew.recipe_book": "Tavern Recipe Book",
+  "tag.item.tavernbrew.sobering_food": "Sobering Food",
+  "tag.item.tavernbrew.hangover_cure": "Hangover Cure",
+  "tavernbrew.cauldron.started": "🔥 Brewing started! Added: %s (%d/%d)",
+  "tavernbrew.cauldron.added": "🫧 Added to cauldron: %s (%d/%d)",
+  "tavernbrew.cauldron.full": "✖ Cauldron is full of ingredients!",
+  "tavernbrew.cauldron.no_heat": "🔥 A heat source (campfire, fire, or magma) is required below the cauldron!",
+  "tavernbrew.cauldron.bottled": "🍺 Bottled: %s",
+  "tavernbrew.bac.status": "🍺 Intoxication (BAC): %d/100 (%s)",
+  "tavernbrew.reload.success": "✦ TavernBrew config and recipes reloaded (%d recipes)."
+}
