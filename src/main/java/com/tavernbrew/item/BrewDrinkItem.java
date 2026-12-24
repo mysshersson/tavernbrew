@@ -1,6 +1,7 @@
 package com.tavernbrew.item;
 
 import com.tavernbrew.TavernBrewMod;
+import com.tavernbrew.alcohol.AlcoholManager;
 import com.tavernbrew.component.BrewData;
 import com.tavernbrew.component.BrewDataComponents;
 import com.tavernbrew.config.BrewRecipe;
@@ -72,10 +73,11 @@ public class BrewDrinkItem extends SimplePolymerItem {
     @Override
     public ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity livingEntity) {
         BrewData data = stack.getOrDefault(BrewDataComponents.BREW_DATA, BrewData.DEFAULT_SLOP);
+        ItemStack result = super.finishUsingItem(stack, level, livingEntity);
         if (!level.isClientSide() && livingEntity instanceof ServerPlayer player) {
             applyDrinkEffects(player, data);
         }
-        return super.finishUsingItem(stack, level, livingEntity);
+        return result;
     }
 
     private void applyDrinkEffects(ServerPlayer player, BrewData data) {
@@ -89,6 +91,15 @@ public class BrewDrinkItem extends SimplePolymerItem {
         BrewRecipe recipe = ConfigManager.getRecipe(data.recipeId()).orElse(null);
         if (recipe == null) {
             return;
+        }
+
+        boolean isRevo = recipe.isRevoEscalation();
+        if (isRevo) {
+            int stage = AlcoholManager.handleRevoConsumption(player, data, recipe);
+            if (stage >= 2) {
+                // Stage 2 (severe nausea) and Stage 3 (instant death) skip positive buffs and extra BAC
+                return;
+            }
         }
 
         if (recipe.warming) {
@@ -115,7 +126,9 @@ public class BrewDrinkItem extends SimplePolymerItem {
             player.addEffect(new MobEffectInstance(effectHolder.get(), Math.max(20, durationTicks), amplifier));
         }
 
-        onDrinkConsumed.accept(player, new DrinkConsumptionContext(data, recipe));
+        if (!isRevo) {
+            onDrinkConsumed.accept(player, new DrinkConsumptionContext(data, recipe));
+        }
     }
 
     /**
@@ -229,6 +242,15 @@ public class BrewDrinkItem extends SimplePolymerItem {
             if (recipe.warming) {
                 lore.add(Component.literal("🔥 Согревает в стужу (снимает замерзание)")
                         .withStyle(style -> style.withItalic(false).withColor(TextColor.fromRgb(0xFF922B))));
+            }
+
+            if (recipe.isRevoEscalation()) {
+                lore.add(Component.literal("⚡ 1-я банка: мощные баффы энергии")
+                        .withStyle(style -> style.withItalic(false).withColor(TextColor.fromRgb(0xFFD15C))));
+                lore.add(Component.literal("🤢 2-я банка: лютая тошнота")
+                        .withStyle(style -> style.withItalic(false).withColor(TextColor.fromRgb(0xFF922B))));
+                lore.add(Component.literal("☠ 3-я банка: мгновенная смерть!")
+                        .withStyle(style -> style.withItalic(false).withBold(true).withColor(TextColor.fromRgb(0xFF4D4D))));
             }
         }
 

@@ -229,6 +229,16 @@ public final class RecipeBookGui {
                     .withStyle(style -> style.withItalic(false).withColor(TextColor.fromRgb(0xFF922B))));
         }
 
+        if (recipe.isRevoEscalation()) {
+            builder.addLoreLine(Component.empty());
+            builder.addLoreLine(Component.literal("⚡ 1-я банка: баффы энергии")
+                    .withStyle(style -> style.withItalic(false).withColor(TextColor.fromRgb(0xFFD15C))));
+            builder.addLoreLine(Component.literal("🤢 2-я банка: лютая тошнота")
+                    .withStyle(style -> style.withItalic(false).withColor(TextColor.fromRgb(0xFF922B))));
+            builder.addLoreLine(Component.literal("☠ 3-я банка: мгновенная смерть!")
+                    .withStyle(style -> style.withItalic(false).withBold(true).withColor(TextColor.fromRgb(0xFF4D4D))));
+        }
+
         return builder.build();
     }
 

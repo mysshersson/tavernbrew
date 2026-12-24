@@ -2,6 +2,7 @@ package com.tavernbrew.command;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
+import com.tavernbrew.aging.BarrelAgingHelper;
 import com.tavernbrew.alcohol.AlcoholManager;
 import com.tavernbrew.alcohol.PlayerAlcoholState;
 import com.tavernbrew.component.BrewData;
@@ -114,6 +115,10 @@ public final class BrewCommand {
         }
 
         PlayerAlcoholState state = AlcoholManager.getStateSnapshot(player.getUUID());
+        state.pruneExpiredRevo(
+                BarrelAgingHelper.currentWorldSeconds(player.level()),
+                ConfigManager.getConfig().revoResetWindowSeconds
+        );
         PlayerAlcoholState.Stage stage = state.getStage(ConfigManager.getConfig());
         int bac = state.getBacInt();
         int filled = Math.clamp(Math.round(bac / 10.0f), 0, 10);
@@ -132,6 +137,14 @@ public final class BrewCommand {
                         .withStyle(style -> style.withColor(TextColor.fromRgb(stageRgb))))
                 .append(Component.literal(bac + "/100 • " + stage.displayName())
                         .withStyle(style -> style.withBold(true).withColor(TextColor.fromRgb(stageRgb)))), false);
+
+        int revoCount = state.getRevoCount();
+        if (revoCount > 0) {
+            int revoRgb = revoCount >= 2 ? 0xFF4D4D : 0xFFD15C;
+            String revoHint = revoCount >= 2 ? " ⚠ следующая банка смертельна!" : " (следующая вызовет тошноту)";
+            source.sendSuccess(() -> Component.literal("⚡ REVO Energy: " + revoCount + "/3" + revoHint)
+                    .withStyle(style -> style.withBold(revoCount >= 2).withColor(TextColor.fromRgb(revoRgb))), false);
+        }
         return 1;
     }
 

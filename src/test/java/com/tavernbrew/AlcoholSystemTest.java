@@ -80,16 +80,48 @@ class AlcoholSystemTest {
     }
 
     @Test
+    void revoEscalationTracksStagesResetsOnWindowAndCure() {
+        PlayerAlcoholState state = new PlayerAlcoholState();
+        long window = config.revoResetWindowSeconds; // 600s
+        long t0 = 100_000L;
+
+        assertEquals(1, state.recordRevoDrink(t0, window));
+        assertEquals(1, state.getRevoCount());
+        assertFalse(state.isEmpty(), "State with active REVO count must not be evicted while within window");
+
+        assertEquals(2, state.recordRevoDrink(t0 + 30L, window));
+        assertEquals(2, state.getRevoCount());
+
+        assertEquals(3, state.recordRevoDrink(t0 + 60L, window));
+        assertEquals(3, state.getRevoCount());
+
+        // Milk / hangover cure resets REVO counter
+        state.cureHangover(config.hangoverCureBacReduction);
+        assertEquals(0, state.getRevoCount());
+        assertTrue(state.isEmpty());
+
+        // Expiration window resets REVO counter automatically
+        assertEquals(1, state.recordRevoDrink(t0 + 100L, window));
+        state.pruneExpiredRevo(t0 + 100L + window - 1L, window);
+        assertEquals(1, state.getRevoCount());
+        state.pruneExpiredRevo(t0 + 100L + window, window);
+        assertEquals(0, state.getRevoCount());
+        assertTrue(state.isEmpty());
+    }
+
+    @Test
     void configManagerGeneratesAndReloadsJsonFiles(@TempDir Path tempDir) throws Exception {
         ConfigManager.loadFromDirectory(tempDir);
         assertTrue(Files.exists(tempDir.resolve("config.json")));
         assertTrue(Files.exists(tempDir.resolve("recipes.json")));
-        assertEquals(11, ConfigManager.getRecipes().size());
+        assertEquals(12, ConfigManager.getRecipes().size());
         assertTrue(ConfigManager.getRecipe("mulled_wine").isPresent());
         assertTrue(ConfigManager.getRecipe("frost_tincture").isPresent());
         assertTrue(ConfigManager.getRecipe("whiskey").isPresent());
         assertTrue(ConfigManager.getRecipe("jagermeister").isPresent());
         assertTrue(ConfigManager.getRecipe("lvivske_rizdvyane").isPresent());
+        assertTrue(ConfigManager.getRecipe("revo").isPresent());
+        assertTrue(ConfigManager.getRecipe("revo").orElseThrow().isRevoEscalation());
     }
 
     @Test
@@ -118,11 +150,13 @@ class AlcoholSystemTest {
                 """);
 
         ConfigManager.loadFromDirectory(tempDir);
-        assertEquals(11, ConfigManager.getRecipes().size());
+        assertEquals(12, ConfigManager.getRecipes().size());
         assertEquals("Авторский Глинтвейн", ConfigManager.getRecipe("mulled_wine").orElseThrow().displayName);
         assertTrue(ConfigManager.getRecipe("whiskey").isPresent());
         assertTrue(ConfigManager.getRecipe("jagermeister").isPresent());
         assertTrue(ConfigManager.getRecipe("lvivske_rizdvyane").isPresent());
+        assertTrue(ConfigManager.getRecipe("revo").isPresent());
+        assertTrue(ConfigManager.getRecipe("revo").orElseThrow().isRevoEscalation());
         assertEquals(TavernBrewConfig.CURRENT_RECIPES_SCHEMA_VERSION, ConfigManager.getConfig().recipesSchemaVersion);
     }
 }

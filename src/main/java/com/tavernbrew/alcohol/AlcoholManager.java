@@ -1,10 +1,14 @@
 package com.tavernbrew.alcohol;
 
+import com.tavernbrew.aging.BarrelAgingHelper;
+import com.tavernbrew.component.BrewData;
+import com.tavernbrew.config.BrewRecipe;
 import com.tavernbrew.config.ConfigManager;
 import com.tavernbrew.config.TavernBrewConfig;
 import com.tavernbrew.item.BrewDrinkItem;
 import com.tavernbrew.item.BrewItems;
 import net.fabricmc.fabric.api.entity.event.v1.EntitySleepEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.message.v1.ServerMessageDecoratorEvent;
@@ -13,6 +17,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.TextColor;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -125,6 +130,97 @@ public final class AlcoholManager {
                 }
             }
         });
+
+        // Clear BAC, hangover, and REVO counter on player death
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, damageSource) -> {
+            if (entity instanceof ServerPlayer player) {
+                ONLINE_STATES.remove(player.getUUID());
+            }
+        });
+    }
+
+    /**
+     * Handles the 3-bottle REVO escalation mechanic:
+     * - 1st bottle: adds BAC and lets BrewDrinkItem apply energetic buffs.
+     * - 2nd bottle: strips energy buffs and inflicts severe nausea + crash debuffs.
+     * - 3rd bottle: resets state, broadcasts overdose notice, and instantly kills the player.
+     *
+     * @return the triggered REVO stage (1, 2, or 3)
+     */
+    public static int handleRevoConsumption(ServerPlayer player, BrewData data, BrewRecipe recipe) {
+        ServerLevel level = player.level();
+        TavernBrewConfig config = ConfigManager.getConfig();
+        long nowWorldSec = BarrelAgingHelper.currentWorldSeconds(level);
+
+        PlayerAlcoholState state = getOrCreateState(player.getUUID());
+        int stage = state.recordRevoDrink(nowWorldSec, config.revoResetWindowSeconds);
+        int stars = Math.clamp(data.stars(), 1, 5);
+
+        if (stage == 1) {
+            state.addBac(recipe.alcoholStrength * (0.9 + stars * 0.04));
+            level.playSound(null, player.blockPosition(), SoundEvents.EXPERIENCE_ORB_PICKUP,
+                    SoundSource.PLAYERS, 0.8f, 1.45f);
+            player.sendOverlayMessage(Component.literal("⚡ REVO зарядил тебя! (1/3 — аккуратнее с добавкой)")
+                    .withStyle(style -> style.withBold(true).withColor(TextColor.fromRgb(0xFFD15C))));
+            return 1;
+        }
+
+        if (stage == 2) {
+            state.addBac(recipe.alcoholStrength * 1.15);
+            // Strip energy buffs from the 1st bottle so the crash hits hard
+            player.removeEffect(MobEffects.SPEED);
+            player.removeEffect(MobEffects.HASTE);
+            player.removeEffect(MobEffects.JUMP_BOOST);
+            player.removeEffect(MobEffects.STRENGTH);
+
+            // Brutal nausea ("лютая тошнота") + heavy crash debuffs
+            player.addEffect(new MobEffectInstance(MobEffects.NAUSEA, 20 * 45, 1, false, true, true));
+            player.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, 20 * 25, 1, false, true, true));
+            player.addEffect(new MobEffectInstance(MobEffects.HUNGER, 20 * 25, 1, false, true, true));
+            player.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 20 * 25, 0, false, true, true));
+            player.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, 20 * 3, 0, false, false, true));
+
+            level.playSound(null, player.blockPosition(), SoundEvents.PLAYER_BURP,
+                    SoundSource.PLAYERS, 1.0f, 0.55f);
+            level.playSound(null, player.blockPosition(), SoundEvents.WARDEN_HEARTBEAT,
+                    SoundSource.PLAYERS, 0.9f, 1.2f);
+
+            player.sendOverlayMessage(Component.literal("🤢 ЛЮТАЯ ТОШНОТА от 2-й банки REVO! (2/3 — 3-я УБЬЁТ МГНОВЕННО!)")
+                    .withStyle(style -> style.withBold(true).withColor(TextColor.fromRgb(0xFF4D4D))));
+            player.sendSystemMessage(Component.literal("⚠ Тебя жёстко мутит после 2-й банки REVO! Третья банка убьёт тебя мгновенно. (Молоко снимет эффект)")
+                    .withStyle(style -> style.withColor(TextColor.fromRgb(0xFF6B6B))));
+            return 2;
+        }
+
+        // Stage 3: Instant death!
+        state.resetAll();
+        ONLINE_STATES.remove(player.getUUID());
+
+        level.playSound(null, player.blockPosition(), SoundEvents.LIGHTNING_BOLT_THUNDER,
+                SoundSource.PLAYERS, 0.9f, 1.2f);
+        level.playSound(null, player.blockPosition(), SoundEvents.WITHER_DEATH,
+                SoundSource.PLAYERS, 0.65f, 1.35f);
+
+        player.sendOverlayMessage(Component.literal("☠ ПЕРЕДОЗ REVO! Сердце не выдержало 3-ю банку!")
+                .withStyle(style -> style.withBold(true).withColor(TextColor.fromRgb(0xFF3333))));
+
+        MinecraftServer server = level.getServer();
+        if (server != null && server.getPlayerList() != null) {
+            Component deathNotice = Component.literal("☠ ")
+                    .withStyle(style -> style.withColor(TextColor.fromRgb(0xFF4D4D)))
+                    .append(Component.literal(player.getGameProfile().name())
+                            .withStyle(style -> style.withBold(true).withColor(ChatFormatting.WHITE)))
+                    .append(Component.literal(" выпил 3-ю банку ")
+                            .withStyle(style -> style.withColor(TextColor.fromRgb(0xFF6B6B))))
+                    .append(Component.literal("REVO Energy")
+                            .withStyle(style -> style.withBold(true).withColor(TextColor.fromRgb(0xE63946))))
+                    .append(Component.literal(" и мгновенно отъехал!")
+                            .withStyle(style -> style.withColor(TextColor.fromRgb(0xFF6B6B))));
+            server.getPlayerList().broadcastSystemMessage(deathNotice, false);
+        }
+
+        player.kill(level);
+        return 3;
     }
 
     public static PlayerAlcoholState getOrCreateState(UUID playerId) {
@@ -150,10 +246,12 @@ public final class AlcoholManager {
         TavernBrewConfig config = ConfigManager.getConfig();
         if (stack.is(Items.MILK_BUCKET) || stack.is(BrewTags.HANGOVER_CURE)) {
             boolean hadHangover = state.isHangoverActive();
+            boolean hadRevo = state.getRevoCount() > 0;
             state.cureHangover(config.hangoverCureBacReduction);
-            if (hadHangover) {
+            if (hadHangover || hadRevo) {
                 player.removeEffect(MobEffects.SLOWNESS);
-                player.sendOverlayMessage(Component.literal("Похмелье снято!")
+                player.removeEffect(MobEffects.NAUSEA);
+                player.sendOverlayMessage(Component.literal(hadRevo ? "Похмелье и эффект REVO сняты!" : "Похмелье снято!")
                         .withStyle(ChatFormatting.GREEN));
             }
         } else if (stack.is(BrewTags.SOBERING_FOOD)) {
@@ -179,6 +277,7 @@ public final class AlcoholManager {
         }
 
         TavernBrewConfig config = ConfigManager.getConfig();
+        long nowWorldSec = BarrelAgingHelper.currentWorldSeconds(server.overworld());
         // MSPT guard: skip decorative particles and walking sway if server tick > 35 ms
         boolean skipDecoratives = server.getCurrentSmoothedTickTime() > config.msptGuardThreshold;
 
@@ -197,6 +296,7 @@ public final class AlcoholManager {
                 state.setHangoverActive(false);
             }
 
+            state.pruneExpiredRevo(nowWorldSec, config.revoResetWindowSeconds);
             state.reduceBac(config.bacDecayPerInterval);
             if (state.isEmpty()) {
                 it.remove();

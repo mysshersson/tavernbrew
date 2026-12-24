@@ -25,21 +25,37 @@ public final class PlayerAlcoholState {
     public static final Codec<PlayerAlcoholState> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Codec.DOUBLE.optionalFieldOf("bac", 0.0).forGetter(PlayerAlcoholState::getBac),
             Codec.BOOL.optionalFieldOf("hangover_pending", false).forGetter(PlayerAlcoholState::isHangoverPending),
-            Codec.BOOL.optionalFieldOf("hangover_active", false).forGetter(PlayerAlcoholState::isHangoverActive)
+            Codec.BOOL.optionalFieldOf("hangover_active", false).forGetter(PlayerAlcoholState::isHangoverActive),
+            Codec.INT.optionalFieldOf("revo_count", 0).forGetter(PlayerAlcoholState::getRevoCount),
+            Codec.LONG.optionalFieldOf("revo_last_second", 0L).forGetter(PlayerAlcoholState::getRevoLastDrinkSecond)
     ).apply(instance, PlayerAlcoholState::new));
 
     private double bac;
     private boolean hangoverPending;
     private boolean hangoverActive;
+    private int revoCount;
+    private long revoLastDrinkSecond;
 
     public PlayerAlcoholState() {
-        this(0.0, false, false);
+        this(0.0, false, false, 0, 0L);
     }
 
     public PlayerAlcoholState(double bac, boolean hangoverPending, boolean hangoverActive) {
+        this(bac, hangoverPending, hangoverActive, 0, 0L);
+    }
+
+    public PlayerAlcoholState(
+            double bac,
+            boolean hangoverPending,
+            boolean hangoverActive,
+            int revoCount,
+            long revoLastDrinkSecond
+    ) {
         this.bac = Math.clamp(bac, 0.0, 100.0);
         this.hangoverPending = hangoverPending;
         this.hangoverActive = hangoverActive;
+        this.revoCount = Math.clamp(revoCount, 0, 3);
+        this.revoLastDrinkSecond = Math.max(0L, revoLastDrinkSecond);
     }
 
     public double getBac() {
@@ -74,8 +90,50 @@ public final class PlayerAlcoholState {
         this.hangoverActive = hangoverActive;
     }
 
+    public int getRevoCount() {
+        return revoCount;
+    }
+
+    public long getRevoLastDrinkSecond() {
+        return revoLastDrinkSecond;
+    }
+
+    /**
+     * Resets the REVO counter if more than {@code windowSeconds} have elapsed since the last REVO drink.
+     */
+    public void pruneExpiredRevo(long nowWorldSeconds, long windowSeconds) {
+        if (revoCount <= 0 || windowSeconds <= 0L || revoLastDrinkSecond <= 0L) {
+            return;
+        }
+        if (nowWorldSeconds - revoLastDrinkSecond >= windowSeconds) {
+            resetRevo();
+        }
+    }
+
+    /**
+     * Records a REVO drink and returns the escalated stage (1 = buffs, 2 = severe nausea, 3 = instant death).
+     */
+    public int recordRevoDrink(long nowWorldSeconds, long windowSeconds) {
+        pruneExpiredRevo(nowWorldSeconds, windowSeconds);
+        this.revoCount = Math.min(3, this.revoCount + 1);
+        this.revoLastDrinkSecond = Math.max(1L, nowWorldSeconds);
+        return this.revoCount;
+    }
+
+    public void resetRevo() {
+        this.revoCount = 0;
+        this.revoLastDrinkSecond = 0L;
+    }
+
+    public void resetAll() {
+        this.bac = 0.0;
+        this.hangoverPending = false;
+        this.hangoverActive = false;
+        resetRevo();
+    }
+
     public boolean isEmpty() {
-        return bac <= 0.001 && !hangoverPending && !hangoverActive;
+        return bac <= 0.001 && !hangoverPending && !hangoverActive && revoCount <= 0;
     }
 
     public Stage getStage(TavernBrewConfig config) {
@@ -114,6 +172,7 @@ public final class PlayerAlcoholState {
     public void cureHangover(double bacReduction) {
         hangoverPending = false;
         hangoverActive = false;
+        resetRevo();
         reduceBac(bacReduction);
     }
 }

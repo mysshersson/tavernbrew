@@ -1,7 +1,7 @@
 package com.tavernbrew.config;
 
 public final class TavernBrewConfig {
-    public static final int CURRENT_RECIPES_SCHEMA_VERSION = 2;
+    public static final int CURRENT_RECIPES_SCHEMA_VERSION = 3;
 
     /**
      * Tracks default recipe migrations so upgrading the mod automatically adds new default drinks
@@ -14,6 +14,12 @@ public final class TavernBrewConfig {
      * Default: 1200 seconds (20 minutes = 1 Minecraft day).
      */
     public long agingDaySeconds = 1200L;
+
+    /**
+     * Time window in seconds before a player's REVO bottle counter resets automatically.
+     * Default: 600 seconds (10 minutes). Also resets immediately on death or milk / hangover cure.
+     */
+    public long revoResetWindowSeconds = 600L;
 
     /**
      * Maximum MSPT before decorative particles and sway impulses are skipped.

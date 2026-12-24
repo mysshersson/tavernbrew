@@ -162,4 +162,24 @@ class BrewCalculatorTest {
         BrewData lAged = BrewCalculator.evaluateBarrelAging(lFresh.withAgingStarted(t0 + 200, "spruce"), lMatch.recipe(), t0 + 200 + 3 * daySec, daySec, "spruce");
         assertEquals(5, lAged.stars());
     }
+
+    @Test
+    void revoMatchesUnambiguouslyAndBrewsToFiveStarsWithoutAging() {
+        long t0 = 20_000_000L;
+        Map<String, Integer> revoIng = Map.of(
+                "minecraft:sugar", 3,
+                "minecraft:redstone", 2,
+                "minecraft:sweet_berries", 2,
+                "minecraft:glowstone_dust", 1
+        );
+        var match = BrewCalculator.matchRecipe(revoIng, defaultRecipes).orElseThrow();
+        assertEquals("revo", match.recipe().id);
+        assertEquals(1.0, match.ingredientAccuracy(), 0.001);
+        assertTrue(match.recipe().isRevoEscalation());
+
+        BrewData fresh = BrewCalculator.evaluateCauldronBrew(match.recipe(), 1.0, t0, t0 + 55, "NightOwl");
+        assertFalse(fresh.isSlop());
+        assertEquals(5, fresh.stars());
+        assertTrue(fresh.finalized());
+    }
 }

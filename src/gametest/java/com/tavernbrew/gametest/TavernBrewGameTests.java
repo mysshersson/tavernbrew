@@ -27,10 +27,12 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.effect.MobEffects;
@@ -387,7 +389,7 @@ public final class TavernBrewGameTests {
                     "brew_drink", "recipe_book", "slop",
                     "mulled_wine", "mead", "dark_winter_beer", "eggnog",
                     "apple_cider", "frost_tincture", "pale_beer", "tavern_ale",
-                    "whiskey", "jagermeister", "lvivske_rizdvyane"
+                    "whiskey", "jagermeister", "lvivske_rizdvyane", "revo"
             };
 
             try (ZipFile zip = new ZipFile(packPath.toFile())) {
@@ -408,6 +410,69 @@ public final class TavernBrewGameTests {
             helper.fail("Failed to build/verify Polymer resource pack: " + e.getMessage());
             return;
         }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void revoThreeBottleEscalationAndInstantDeath(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+
+        ServerPlayer player = helper.makeMockServerPlayerInLevel();
+        player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+        player.getInventory().clearContent();
+        player.removeAllEffects();
+
+        // Verify /brew give @s revo 5 and Polymer ITEM_MODEL
+        CommandSourceStack opSource = server.createCommandSourceStack().withEntity(player);
+        server.getCommands().performPrefixedCommand(opSource, "/brew give @s revo 5");
+
+        ItemStack givenRevo = ItemStack.EMPTY;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack s = player.getInventory().getItem(i);
+            if (s.is(BrewItems.BREW_DRINK)) {
+                givenRevo = s;
+                break;
+            }
+        }
+        helper.assertTrue(!givenRevo.isEmpty(), "Expected /brew give @s revo 5 to give REVO drink");
+        ItemStack polymerRevo = PolymerItemUtils.getPolymerItemStack(givenRevo, PacketContext.get(), level.registryAccess());
+        helper.assertTrue(
+                TavernBrewMod.id("revo").equals(polymerRevo.get(DataComponents.ITEM_MODEL)),
+                "Expected Polymer ITEM_MODEL tavernbrew:revo, got " + polymerRevo.get(DataComponents.ITEM_MODEL)
+        );
+
+        BrewData revoData = new BrewData("revo", 100, 5, 0L, 0L, "any", "Bartender", true);
+
+        // 1st bottle: energetic buffs, alive, no nausea, counter == 1
+        BrewItems.BREW_DRINK.finishUsingItem(BrewDrinkItem.createDrinkStack(revoData), level, player);
+        helper.assertTrue(player.isAlive() && !player.isDeadOrDying(), "Player must survive 1st REVO");
+        helper.assertTrue(player.hasEffect(MobEffects.SPEED), "1st REVO must apply Speed");
+        helper.assertTrue(player.hasEffect(MobEffects.HASTE), "1st REVO must apply Haste");
+        helper.assertTrue(player.hasEffect(MobEffects.JUMP_BOOST), "1st REVO must apply Jump Boost");
+        helper.assertTrue(player.hasEffect(MobEffects.STRENGTH), "1st REVO must apply Strength");
+        helper.assertTrue(!player.hasEffect(MobEffects.NAUSEA), "1st REVO must NOT apply Nausea");
+        helper.assertTrue(AlcoholManager.getStateSnapshot(player.getUUID()).getRevoCount() == 1, "Expected revoCount == 1 after 1st bottle");
+
+        // 2nd bottle: brutal nausea + debuffs, energy buffs stripped, alive, counter == 2
+        BrewItems.BREW_DRINK.finishUsingItem(BrewDrinkItem.createDrinkStack(revoData), level, player);
+        helper.assertTrue(player.isAlive() && !player.isDeadOrDying(), "Player must survive 2nd REVO");
+        helper.assertTrue(!player.hasEffect(MobEffects.SPEED), "2nd REVO must strip Speed buff");
+        helper.assertTrue(!player.hasEffect(MobEffects.HASTE), "2nd REVO must strip Haste buff");
+        var nausea = player.getEffect(MobEffects.NAUSEA);
+        helper.assertTrue(nausea != null && nausea.getDuration() >= 20 * 40 && nausea.getAmplifier() >= 1,
+                "2nd REVO must inflict brutal Nausea II (>= 40s)");
+        helper.assertTrue(player.hasEffect(MobEffects.SLOWNESS), "2nd REVO must inflict Slowness");
+        helper.assertTrue(player.hasEffect(MobEffects.HUNGER), "2nd REVO must inflict Hunger");
+        helper.assertTrue(AlcoholManager.getStateSnapshot(player.getUUID()).getRevoCount() == 2, "Expected revoCount == 2 after 2nd bottle");
+
+        // 3rd bottle: instant death + counter reset to 0
+        BrewItems.BREW_DRINK.finishUsingItem(BrewDrinkItem.createDrinkStack(revoData), level, player);
+        helper.assertTrue(player.isDeadOrDying() || !player.isAlive(),
+                "3rd REVO must INSTANTLY KILL the player (health=" + player.getHealth() + ")");
+        helper.assertTrue(AlcoholManager.getStateSnapshot(player.getUUID()).getRevoCount() == 0,
+                "Expected revoCount to reset to 0 after 3rd REVO death");
+
         helper.succeed();
     }
 }

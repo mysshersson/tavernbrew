@@ -27,9 +27,19 @@ public final class BrewRecipe {
     public int alcoholStrength = 10;
     public boolean warming = false;
 
+    /**
+     * Special 3-bottle escalation mechanic (REVO):
+     * 1st bottle: energetic buffs, 2nd bottle: severe nausea (no buffs), 3rd bottle: instant death.
+     */
+    public boolean revoEscalation = false;
+
     public List<EffectEntry> effects = new ArrayList<>();
 
     public BrewRecipe() {
+    }
+
+    public boolean isRevoEscalation() {
+        return revoEscalation || "revo".equalsIgnoreCase(id);
     }
 
     public static final class EffectEntry {

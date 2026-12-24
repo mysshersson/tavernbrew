@@ -391,6 +391,31 @@ public final class ConfigManager {
         lvivske.effects.add(new BrewRecipe.EffectEntry("minecraft:haste", 45, 0, true));
         list.add(lvivske);
 
+        // 12. REVO Energy (сахар + редстоун + сладкие ягоды + светопыль) — 1-я: баффы, 2-я: лютая тошнота, 3-я: мгновенная смерть
+        BrewRecipe revo = new BrewRecipe();
+        revo.id = "revo";
+        revo.displayName = "REVO Energy";
+        revo.modelId = "tavernbrew:revo";
+        revo.colorRgb = 0xE63946;
+        revo.ingredients.put("minecraft:sugar", 3);
+        revo.ingredients.put("minecraft:redstone", 2);
+        revo.ingredients.put("minecraft:sweet_berries", 2);
+        revo.ingredients.put("minecraft:glowstone_dust", 1);
+        revo.minBrewSeconds = 30;
+        revo.optimalBrewSeconds = 55;
+        revo.maxBrewSeconds = 100;
+        revo.agingRequired = false;
+        revo.preferredBarrel = "any";
+        revo.optimalAgingDays = 1.0;
+        revo.alcoholStrength = 18;
+        revo.warming = false;
+        revo.revoEscalation = true;
+        revo.effects.add(new BrewRecipe.EffectEntry("minecraft:speed", 50, 1, true));
+        revo.effects.add(new BrewRecipe.EffectEntry("minecraft:haste", 50, 1, true));
+        revo.effects.add(new BrewRecipe.EffectEntry("minecraft:jump_boost", 45, 0, true));
+        revo.effects.add(new BrewRecipe.EffectEntry("minecraft:strength", 30, 0, true));
+        list.add(revo);
+
         return list;
     }
 }
