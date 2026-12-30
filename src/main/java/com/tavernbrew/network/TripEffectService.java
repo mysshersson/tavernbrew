@@ -56,18 +56,20 @@ public final class TripEffectService {
 
         // Combat damage from a mob or player immediately snaps the player back to reality
         ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamageTaken, damageTaken, blocked) -> {
+            if (ACTIVE_TRIPS.isEmpty()) {
+                return;
+            }
             if (entity instanceof ServerPlayer player
                     && damageTaken > 0.0f
-                    && source.getEntity() instanceof LivingEntity) {
-                if (ACTIVE_TRIPS.containsKey(player.getUUID())) {
-                    resetTrip(player, true);
-                }
+                    && source.getEntity() instanceof LivingEntity
+                    && ACTIVE_TRIPS.containsKey(player.getUUID())) {
+                resetTrip(player, true);
             }
         });
 
-        // Reset on death
+        // Reset on death (skip sending network packet when player was not tripping)
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
-            if (entity instanceof ServerPlayer player) {
+            if (entity instanceof ServerPlayer player && ACTIVE_TRIPS.containsKey(player.getUUID())) {
                 resetTrip(player, false);
             }
         });

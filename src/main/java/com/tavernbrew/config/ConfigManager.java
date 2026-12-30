@@ -5,6 +5,8 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.reflect.TypeToken;
 import com.tavernbrew.TavernBrewMod;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.resources.Identifier;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.Reader;
@@ -15,10 +17,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 public final class ConfigManager {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
@@ -27,6 +32,9 @@ public final class ConfigManager {
     private static volatile TavernBrewConfig config = new TavernBrewConfig();
     private static volatile Map<String, BrewRecipe> recipesById = Collections.emptyMap();
     private static volatile List<BrewRecipe> recipeList = Collections.emptyList();
+    private static volatile Set<String> knownIngredients = Collections.emptySet();
+    private static volatile Map<String, Identifier> parsedModelIds = Collections.emptyMap();
+    private static volatile int reloadGeneration = 0;
 
     private ConfigManager() {
     }
@@ -44,6 +52,18 @@ public final class ConfigManager {
             return Optional.empty();
         }
         return Optional.ofNullable(recipesById.get(id));
+    }
+
+    public static boolean isKnownIngredient(String itemId) {
+        return itemId != null && knownIngredients.contains(itemId);
+    }
+
+    public static @Nullable Identifier getParsedModelId(String recipeId) {
+        return recipeId != null ? parsedModelIds.get(recipeId) : null;
+    }
+
+    public static int getReloadGeneration() {
+        return reloadGeneration;
     }
 
     public static Path getConfigDir() {
@@ -161,15 +181,29 @@ public final class ConfigManager {
     private static void applyRecipes(List<BrewRecipe> recipes) {
         Map<String, BrewRecipe> map = new LinkedHashMap<>();
         List<BrewRecipe> list = new ArrayList<>();
+        Set<String> ingredients = new HashSet<>();
+        Map<String, Identifier> models = new HashMap<>();
         for (BrewRecipe recipe : recipes) {
             if (recipe == null || recipe.id == null || recipe.id.isBlank()) {
                 continue;
             }
             map.put(recipe.id, recipe);
             list.add(recipe);
+            if (recipe.ingredients != null) {
+                ingredients.addAll(recipe.ingredients.keySet());
+            }
+            if (recipe.modelId != null && !recipe.modelId.isBlank()) {
+                Identifier parsed = Identifier.tryParse(recipe.modelId);
+                if (parsed != null) {
+                    models.put(recipe.id, parsed);
+                }
+            }
         }
         recipesById = Collections.unmodifiableMap(map);
         recipeList = Collections.unmodifiableList(list);
+        knownIngredients = Set.copyOf(ingredients);
+        parsedModelIds = Map.copyOf(models);
+        reloadGeneration++;
     }
 
     public static List<BrewRecipe> createDefaultRecipes() {

@@ -81,12 +81,9 @@ public class BrewDrinkItem extends SimplePolymerItem {
         if (data.isSlop()) {
             return SLOP_MODEL;
         }
-        Optional<BrewRecipe> recipeOpt = ConfigManager.getRecipe(data.recipeId());
-        if (recipeOpt.isPresent()) {
-            Identifier parsed = Identifier.tryParse(recipeOpt.get().modelId);
-            if (parsed != null) {
-                return parsed;
-            }
+        Identifier cachedModel = ConfigManager.getParsedModelId(data.recipeId());
+        if (cachedModel != null) {
+            return cachedModel;
         }
         return SLOP_MODEL;
     }

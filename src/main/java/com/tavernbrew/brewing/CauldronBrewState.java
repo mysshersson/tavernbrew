@@ -9,6 +9,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -62,6 +63,10 @@ public final class CauldronBrewState extends SavedData {
         if (sessions.remove(key) != null) {
             setDirty();
         }
+    }
+
+    public Map<String, BrewSession> sessionsView() {
+        return Collections.unmodifiableMap(sessions);
     }
 
     public Map<String, BrewSession> snapshotSessions() {

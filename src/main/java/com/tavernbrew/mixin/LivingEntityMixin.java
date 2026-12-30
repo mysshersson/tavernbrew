@@ -1,6 +1,7 @@
 package com.tavernbrew.mixin;
 
 import com.tavernbrew.alcohol.AlcoholManager;
+import com.tavernbrew.network.TripEffectService;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
@@ -18,7 +19,10 @@ public abstract class LivingEntityMixin {
     @Inject(method = "completeUsingItem", at = @At("HEAD"))
     private void tavernbrew$onCompleteUsingItem(CallbackInfo ci) {
         if ((Object) this instanceof ServerPlayer player && !this.useItem.isEmpty()) {
-            AlcoholManager.onPlayerConsumedItem(player, this.useItem.copy());
+            var uuid = player.getUUID();
+            if (AlcoholManager.hasTrackedState(uuid) || TripEffectService.hasActiveTrip(uuid)) {
+                AlcoholManager.onPlayerConsumedItem(player, this.useItem);
+            }
         }
     }
 }

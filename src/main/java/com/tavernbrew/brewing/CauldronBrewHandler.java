@@ -39,16 +39,34 @@ import net.minecraft.world.phys.BlockHitResult;
 import org.jetbrains.annotations.Nullable;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 public final class CauldronBrewHandler {
     private static final int PARTICLE_TICK_INTERVAL = 20; // 1 second
     private static final double PARTICLE_VIEW_RANGE_SQ = 32.0 * 32.0;
+    private static final long BURNT_PARTICLE_MUTE_AFTER_SEC = 180L; // Stop emitting burnt smoke 3 min after burning
 
-    private static final Map<String, BrewCalculator.BrewPhase> LAST_PHASES = new HashMap<>();
+    private static final class CachedCauldron {
+        final BlockPos pos;
+        final @Nullable ResourceKey<Level> dimensionKey;
+        @Nullable BrewSession lastSession;
+        @Nullable BrewRecipe matchedRecipe;
+        int recipeGeneration = -1;
+        @Nullable BrewCalculator.BrewPhase lastPhase;
+
+        CachedCauldron(BlockPos pos, @Nullable ResourceKey<Level> dimensionKey) {
+            this.pos = pos;
+            this.dimensionKey = dimensionKey;
+        }
+    }
+
+    private static final Map<String, CachedCauldron> SESSION_CACHE = new HashMap<>();
+    private static final Map<Integer, ColorParticleOption> COLOR_PARTICLE_CACHE = new HashMap<>();
     private static int particleTickCounter = 0;
 
     private CauldronBrewHandler() {
@@ -61,14 +79,15 @@ public final class CauldronBrewHandler {
                 if (state.is(Blocks.WATER_CAULDRON) || state.is(Blocks.CAULDRON)) {
                     String key = CauldronBrewState.posKey(serverLevel, pos);
                     CauldronBrewState.get(serverLevel.getServer()).removeSessionByKey(key);
-                    LAST_PHASES.remove(key);
+                    SESSION_CACHE.remove(key);
                 }
             }
         });
         ServerTickEvents.END_SERVER_TICK.register(CauldronBrewHandler::onServerTick);
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             particleTickCounter = 0;
-            LAST_PHASES.clear();
+            SESSION_CACHE.clear();
+            COLOR_PARTICLE_CACHE.clear();
         });
     }
 
@@ -88,20 +107,29 @@ public final class CauldronBrewHandler {
             return InteractionResult.PASS;
         }
 
+        // Fast-path before SavedData/key lookup: only glass bottles or known recipe ingredients interact with cauldrons
+        boolean isGlassBottle = held.is(Items.GLASS_BOTTLE);
+        String itemKey = null;
+        if (!isGlassBottle) {
+            Identifier itemId = BuiltInRegistries.ITEM.getKey(held.getItem());
+            itemKey = itemId.toString();
+            if (!ConfigManager.isKnownIngredient(itemKey)) {
+                return InteractionResult.PASS;
+            }
+        }
+
         CauldronBrewState brewState = CauldronBrewState.get(serverLevel.getServer());
         Optional<BrewSession> existingSession = brewState.getSession(serverLevel, pos);
 
         // 1. Bottling with a glass bottle if a brew session is active
-        if (held.is(Items.GLASS_BOTTLE) && existingSession.isPresent()) {
-            return handleBottling(serverPlayer, serverLevel, pos, state, held, existingSession.get(), brewState);
+        if (isGlassBottle) {
+            if (existingSession.isPresent()) {
+                return handleBottling(serverPlayer, serverLevel, pos, state, held, existingSession.get(), brewState);
+            }
+            return InteractionResult.PASS;
         }
 
         // 2. Adding a recipe ingredient into the heated water cauldron
-        Identifier itemId = BuiltInRegistries.ITEM.getKey(held.getItem());
-        String itemKey = itemId.toString();
-        if (!isKnownIngredient(itemKey)) {
-            return InteractionResult.PASS;
-        }
 
         if (!hasHeatSourceBelow(serverLevel, pos)) {
             serverPlayer.sendOverlayMessage(Component.translatable("tavernbrew.cauldron.no_heat")
@@ -136,7 +164,7 @@ public final class CauldronBrewHandler {
         }
 
         brewState.putSession(serverLevel, pos, updated);
-        LAST_PHASES.remove(CauldronBrewState.posKey(serverLevel, pos));
+        SESSION_CACHE.remove(CauldronBrewState.posKey(serverLevel, pos));
 
         // Consume 1 ingredient (returning empty container for honey bottle / milk bucket)
         Component ingredientName = held.getHoverName().copy();
@@ -228,7 +256,7 @@ public final class CauldronBrewHandler {
         if (afterTake.remainingBottles() <= 0 || !newState.is(Blocks.WATER_CAULDRON)) {
             String key = CauldronBrewState.posKey(level, pos);
             brewState.removeSessionByKey(key);
-            LAST_PHASES.remove(key);
+            SESSION_CACHE.remove(key);
         } else {
             brewState.putSession(level, pos, afterTake);
         }
@@ -255,8 +283,8 @@ public final class CauldronBrewHandler {
 
         CauldronBrewState brewState = CauldronBrewState.get(server);
         if (brewState.activeCount() == 0) {
-            if (!LAST_PHASES.isEmpty()) {
-                LAST_PHASES.clear();
+            if (!SESSION_CACHE.isEmpty()) {
+                SESSION_CACHE.clear();
             }
             return;
         }
@@ -267,42 +295,81 @@ public final class CauldronBrewHandler {
 
         long nowWorldSec = BarrelAgingHelper.currentWorldSeconds(server.overworld());
         long nowUnixSec = Instant.now().getEpochSecond();
-        Map<String, BrewSession> snapshot = brewState.snapshotSessions();
+        int currentGen = ConfigManager.getReloadGeneration();
+        Map<String, BrewSession> sessions = brewState.sessionsView();
 
-        // Evict stale phase entries for sessions no longer present
-        LAST_PHASES.keySet().retainAll(snapshot.keySet());
+        // Evict stale cache entries only if cache holds removed sessions
+        if (SESSION_CACHE.size() > sessions.size()) {
+            SESSION_CACHE.keySet().retainAll(sessions.keySet());
+        }
 
-        for (Map.Entry<String, BrewSession> entry : snapshot.entrySet()) {
+        List<String> brokenKeys = null;
+
+        for (Map.Entry<String, BrewSession> entry : sessions.entrySet()) {
             String key = entry.getKey();
             BrewSession session = entry.getValue();
-            BlockPos pos = CauldronBrewState.parseBlockPos(key);
-            if (pos == null) {
+
+            CachedCauldron cached = SESSION_CACHE.get(key);
+            if (cached == null) {
+                BlockPos parsedPos = CauldronBrewState.parseBlockPos(key);
+                if (parsedPos == null) {
+                    continue;
+                }
+                ResourceKey<Level> dimKey = parseDimensionKey(session.dimensionId());
+                if (dimKey == null) {
+                    continue;
+                }
+                cached = new CachedCauldron(parsedPos, dimKey);
+                SESSION_CACHE.put(key, cached);
+            }
+
+            ServerLevel level = server.getLevel(cached.dimensionKey);
+            if (level == null || level.players().isEmpty() || !level.isLoaded(cached.pos)) {
                 continue;
             }
-            ServerLevel level = resolveLevel(server, session.dimensionId());
-            if (level == null || !level.isLoaded(pos)) {
+            if (!level.getBlockState(cached.pos).is(Blocks.WATER_CAULDRON)) {
+                if (brokenKeys == null) {
+                    brokenKeys = new ArrayList<>(4);
+                }
+                brokenKeys.add(key);
                 continue;
             }
-            if (!level.getBlockState(pos).is(Blocks.WATER_CAULDRON)) {
-                brewState.removeSessionByKey(key);
-                LAST_PHASES.remove(key);
-                continue;
-            }
-            if (!hasNearbyPlayer(level, pos)) {
+            if (!hasNearbyPlayer(level, cached.pos)) {
                 continue;
             }
 
+            // Re-match recipe ONLY when ingredients changed or /brew reload bumped generation
+            if (cached.lastSession != session || cached.recipeGeneration != currentGen) {
+                cached.matchedRecipe = BrewCalculator.matchRecipe(session.ingredients(), ConfigManager.getRecipes())
+                        .map(BrewCalculator.RecipeMatch::recipe)
+                        .orElse(null);
+                cached.lastSession = session;
+                cached.recipeGeneration = currentGen;
+            }
+
+            BrewRecipe recipe = cached.matchedRecipe;
             long nowSec = session.startTimeEpoch() >= 1_000_000_000L ? nowUnixSec : nowWorldSec;
-            Optional<BrewCalculator.RecipeMatch> matchOpt = BrewCalculator.matchRecipe(
-                    session.ingredients(),
-                    ConfigManager.getRecipes()
-            );
-            BrewRecipe recipe = matchOpt.map(BrewCalculator.RecipeMatch::recipe).orElse(null);
             BrewCalculator.BrewPhase phase = BrewCalculator.evaluateBrewPhase(recipe, session.startTimeEpoch(), nowSec);
-            BrewCalculator.BrewPhase previous = LAST_PHASES.put(key, phase);
+            BrewCalculator.BrewPhase previous = cached.lastPhase;
+            cached.lastPhase = phase;
             boolean phaseChanged = previous != null && previous != phase;
 
-            emitBrewingParticles(level, pos, phase, recipe, phaseChanged);
+            // Silence long-abandoned burnt cauldrons so they stop emitting particles forever (still bottleable as Slop)
+            if (phase == BrewCalculator.BrewPhase.BURNT && !phaseChanged && recipe != null) {
+                long elapsed = Math.max(0L, nowSec - session.startTimeEpoch());
+                if (elapsed > recipe.maxBrewSeconds * 1.5 + BURNT_PARTICLE_MUTE_AFTER_SEC) {
+                    continue;
+                }
+            }
+
+            emitBrewingParticles(level, cached.pos, phase, recipe, phaseChanged);
+        }
+
+        if (brokenKeys != null) {
+            for (String key : brokenKeys) {
+                brewState.removeSessionByKey(key);
+                SESSION_CACHE.remove(key);
+            }
         }
     }
 
@@ -372,21 +439,20 @@ public final class CauldronBrewHandler {
     }
 
     private static ColorParticleOption createDrinkColorParticle(int colorRgb) {
-        float r = ((colorRgb >> 16) & 0xFF) / 255.0f;
-        float g = ((colorRgb >> 8) & 0xFF) / 255.0f;
-        float b = (colorRgb & 0xFF) / 255.0f;
-        return ColorParticleOption.create(ParticleTypes.ENTITY_EFFECT, r, g, b);
+        return COLOR_PARTICLE_CACHE.computeIfAbsent(colorRgb, rgb -> {
+            float r = ((rgb >> 16) & 0xFF) / 255.0f;
+            float g = ((rgb >> 8) & 0xFF) / 255.0f;
+            float b = (rgb & 0xFF) / 255.0f;
+            return ColorParticleOption.create(ParticleTypes.ENTITY_EFFECT, r, g, b);
+        });
     }
 
-    private static @Nullable ServerLevel resolveLevel(MinecraftServer server, String dimensionId) {
+    private static @Nullable ResourceKey<Level> parseDimensionKey(String dimensionId) {
         if (dimensionId == null || dimensionId.isBlank()) {
-            return server.overworld();
+            return Level.OVERWORLD;
         }
         Identifier id = Identifier.tryParse(dimensionId);
-        if (id == null) {
-            return null;
-        }
-        return server.getLevel(ResourceKey.create(Registries.DIMENSION, id));
+        return id != null ? ResourceKey.create(Registries.DIMENSION, id) : null;
     }
 
     private static boolean hasNearbyPlayer(ServerLevel level, BlockPos pos) {
@@ -413,15 +479,6 @@ public final class CauldronBrewHandler {
                 || below.is(Blocks.SOUL_FIRE)
                 || below.is(Blocks.MAGMA_BLOCK)
                 || below.is(Blocks.LAVA);
-    }
-
-    private static boolean isKnownIngredient(String itemId) {
-        for (BrewRecipe recipe : ConfigManager.getRecipes()) {
-            if (recipe.ingredients != null && recipe.ingredients.containsKey(itemId)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static ItemStack getContainerRemainder(ItemStack stack) {

@@ -33,14 +33,13 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.Iterator;
 import java.util.Map;
-import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
 
 public final class AlcoholManager {
     private static final int TICK_INTERVAL = 120; // 6 seconds
     private static final Map<UUID, PlayerAlcoholState> ONLINE_STATES = new ConcurrentHashMap<>();
-    private static final Random RANDOM = new Random();
     private static int tickCounter = 0;
 
     private AlcoholManager() {
@@ -111,7 +110,7 @@ public final class AlcoholManager {
             if (effectiveBac < config.drunkThreshold) {
                 return message;
             }
-            String slurred = ChatSlurEngine.slur(message.getString(), effectiveBac, config.drunkThreshold, RANDOM);
+            String slurred = ChatSlurEngine.slur(message.getString(), effectiveBac, config.drunkThreshold, ThreadLocalRandom.current());
             return Component.literal(slurred).setStyle(message.getStyle());
         });
 
@@ -238,6 +237,10 @@ public final class AlcoholManager {
         return 3;
     }
 
+    public static boolean hasTrackedState(UUID playerId) {
+        return ONLINE_STATES.containsKey(playerId);
+    }
+
     public static PlayerAlcoholState getOrCreateState(UUID playerId) {
         return ONLINE_STATES.computeIfAbsent(playerId, id -> new PlayerAlcoholState());
     }
@@ -343,12 +346,13 @@ public final class AlcoholManager {
             boolean skipDecoratives
     ) {
         ServerLevel level = player.level();
+        var random = ThreadLocalRandom.current();
         switch (stage) {
             case SOBER -> {
                 // No effects
             }
             case TIPSY -> {
-                if (!skipDecoratives && RANDOM.nextDouble() < 0.45) {
+                if (!skipDecoratives && random.nextDouble() < 0.45) {
                     level.sendParticles(ParticleTypes.BUBBLE_POP,
                             player.getX(), player.getY() + 1.8, player.getZ(),
                             3, 0.25, 0.15, 0.25, 0.01);
@@ -356,14 +360,14 @@ public final class AlcoholManager {
             }
             case DRUNK -> {
                 if (!skipDecoratives) {
-                    if (RANDOM.nextDouble() < 0.35) {
+                    if (random.nextDouble() < 0.35) {
                         level.playSound(null, player.blockPosition(), SoundEvents.PLAYER_BURP,
-                                SoundSource.PLAYERS, 0.5f, 0.9f + RANDOM.nextFloat() * 0.25f);
+                                SoundSource.PLAYERS, 0.5f, 0.9f + random.nextFloat() * 0.25f);
                     }
                     if (config.enableWalkingSway && player.onGround()
                             && player.getDeltaMovement().horizontalDistanceSqr() > 0.002) {
-                        double swayX = (RANDOM.nextDouble() - 0.5) * 0.14;
-                        double swayZ = (RANDOM.nextDouble() - 0.5) * 0.14;
+                        double swayX = (random.nextDouble() - 0.5) * 0.14;
+                        double swayZ = (random.nextDouble() - 0.5) * 0.14;
                         Vec3 vel = player.getDeltaMovement().add(swayX, 0.0, swayZ);
                         player.setDeltaMovement(vel);
                         player.connection.send(new ClientboundSetEntityMotionPacket(player.getId(), vel));
@@ -376,7 +380,7 @@ public final class AlcoholManager {
                 int slowTicks = Math.max(40, (int) Math.round(20 * 8 * negMult));
                 player.addEffect(new MobEffectInstance(MobEffects.NAUSEA, nauseaTicks, 0, false, false, true));
                 player.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, slowTicks, 0, false, false, true));
-                if (!skipDecoratives && RANDOM.nextDouble() < 0.4) {
+                if (!skipDecoratives && random.nextDouble() < 0.4) {
                     level.playSound(null, player.blockPosition(), SoundEvents.PLAYER_BURP,
                             SoundSource.PLAYERS, 0.7f, 0.8f);
                 }

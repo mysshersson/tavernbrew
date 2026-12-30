@@ -229,14 +229,17 @@ public final class BarrelAgingHelper {
             return;
         }
 
-        long nowWorldSec = currentWorldSeconds(level);
-        long nowUnixSec = Instant.now().getEpochSecond();
-        boolean fimbulvetrNow = level instanceof ServerLevel sl && FestiveWinterCompat.isFimbulvetrActive(sl);
-        long daySeconds = ConfigManager.getConfig().agingDaySeconds;
-        BarrelWood detectedWood = detectBarrelWood(level, barrel.getBlockPos());
-        Identifier dimId = level.dimension().identifier();
-        int barrelY = barrel.getBlockPos().getY();
-        BarrelData barrelPassport = (barrel instanceof BarrelPassportHolder holder) ? holder.tavernbrew$getPassport() : null;
+        BarrelPassportHolder holder = (barrel instanceof BarrelPassportHolder h) ? h : null;
+        BarrelData barrelPassport = holder != null ? holder.tavernbrew$getPassport() : null;
+
+        // Lazily compute sign wood detection & Fimbulvetr state ONLY if an actively aging drink is present
+        long nowWorldSec = -1L;
+        long nowUnixSec = -1L;
+        Boolean fimbulvetrNow = null;
+        long daySeconds = -1L;
+        BarrelWood detectedWood = null;
+        Identifier dimId = null;
+        int barrelY = 0;
         boolean changed = false;
 
         int size = barrel.getContainerSize();
@@ -254,6 +257,16 @@ public final class BarrelAgingHelper {
                 continue;
             }
             BrewRecipe recipe = recipeOpt.get();
+
+            if (detectedWood == null) {
+                detectedWood = detectBarrelWood(level, barrel.getBlockPos());
+                dimId = level.dimension().identifier();
+                barrelY = barrel.getBlockPos().getY();
+                nowUnixSec = Instant.now().getEpochSecond();
+                nowWorldSec = currentWorldSeconds(level);
+                daySeconds = ConfigManager.getConfig().agingDaySeconds;
+                fimbulvetrNow = level instanceof ServerLevel sl && FestiveWinterCompat.isFimbulvetrActive(sl);
+            }
 
             BrewData updated;
             if (data.agingStartEpoch() < UNIX_EPOCH_CUTOFF) {
@@ -275,7 +288,7 @@ public final class BarrelAgingHelper {
                         && barrelPassport.startEpochSec() > 0L)
                         ? barrelPassport
                         : data.toBarrelPassport(data.agingStartEpoch(), detectedWood, barrelY, dimId);
-                if (fimbulvetrNow || data.isBifrostInfused()) {
+                if (Boolean.TRUE.equals(fimbulvetrNow) || data.isBifrostInfused()) {
                     effectivePassport = effectivePassport.withBifrostInfused(true);
                 }
                 AgingCalculator.AgingResult result = AgingCalculator.evaluate(effectivePassport, recipe, nowUnixSec);
@@ -287,7 +300,7 @@ public final class BarrelAgingHelper {
             changed = true;
         }
 
-        if (barrel instanceof BarrelPassportHolder holder && holder.tavernbrew$getPassport() != null) {
+        if (holder != null && barrelPassport != null) {
             holder.tavernbrew$setPassport(null);
             changed = true;
         }
@@ -303,12 +316,14 @@ public final class BarrelAgingHelper {
             return;
         }
 
-        long nowUnixSec = Instant.now().getEpochSecond();
-        boolean fimbulvetrNow = level instanceof ServerLevel sl && FestiveWinterCompat.isFimbulvetrActive(sl);
-        BarrelWood wood = detectBarrelWood(level, barrel.getBlockPos());
-        Identifier dimId = level.dimension().identifier();
-        int barrelY = barrel.getBlockPos().getY();
+        // Lazily detect wood sign & Fimbulvetr ONLY when an eligible drink needs aging started
+        long nowUnixSec = -1L;
+        Boolean fimbulvetrNow = null;
+        BarrelWood wood = null;
+        Identifier dimId = null;
+        int barrelY = 0;
         boolean changed = false;
+        boolean hasAnyAging = false;
         BarrelData firstPassport = null;
 
         int size = barrel.getContainerSize();
@@ -318,7 +333,11 @@ public final class BarrelAgingHelper {
                 continue;
             }
             BrewData data = stack.get(BrewDataComponents.BREW_DATA);
-            if (data == null || data.isSlop() || data.isAging()) {
+            if (data == null || data.isSlop()) {
+                continue;
+            }
+            if (data.isAging()) {
+                hasAnyAging = true;
                 continue;
             }
             // Sealed bottles with existing barrel history are permanently fixed and never re-age.
@@ -326,10 +345,19 @@ public final class BarrelAgingHelper {
                 continue;
             }
 
-            boolean bifrost = fimbulvetrNow || data.isBifrostInfused();
+            if (wood == null) {
+                nowUnixSec = Instant.now().getEpochSecond();
+                fimbulvetrNow = level instanceof ServerLevel sl && FestiveWinterCompat.isFimbulvetrActive(sl);
+                wood = detectBarrelWood(level, barrel.getBlockPos());
+                dimId = level.dimension().identifier();
+                barrelY = barrel.getBlockPos().getY();
+            }
+
+            boolean bifrost = Boolean.TRUE.equals(fimbulvetrNow) || data.isBifrostInfused();
             BrewData aging = data.withAgingStarted(nowUnixSec, wood, barrelY, dimId, bifrost);
             stack.set(BrewDataComponents.BREW_DATA, aging);
             BrewDrinkItem.refreshPresentation(stack);
+            hasAnyAging = true;
             if (firstPassport == null) {
                 firstPassport = aging.toBarrelPassport(nowUnixSec, wood, barrelY, dimId, bifrost);
             }
@@ -340,7 +368,7 @@ public final class BarrelAgingHelper {
             if (firstPassport != null) {
                 holder.tavernbrew$setPassport(firstPassport);
                 changed = true;
-            } else if (!hasAnyAgingDrink(barrel) && holder.tavernbrew$getPassport() != null) {
+            } else if (!hasAnyAging && holder.tavernbrew$getPassport() != null) {
                 holder.tavernbrew$setPassport(null);
                 changed = true;
             }
@@ -349,19 +377,6 @@ public final class BarrelAgingHelper {
         if (changed) {
             barrel.setChanged();
         }
-    }
-
-    private static boolean hasAnyAgingDrink(BarrelBlockEntity barrel) {
-        for (int slot = 0; slot < barrel.getContainerSize(); slot++) {
-            ItemStack stack = barrel.getItem(slot);
-            if (!stack.isEmpty() && stack.is(BrewItems.BREW_DRINK)) {
-                BrewData data = stack.get(BrewDataComponents.BREW_DATA);
-                if (data != null && data.isAging()) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     public static BarrelWood detectBarrelWood(Level level, BlockPos barrelPos) {
@@ -378,6 +393,9 @@ public final class BarrelAgingHelper {
         String blockFallbackWood = null;
         for (Direction dir : Direction.Plane.HORIZONTAL) {
             BlockPos signPos = barrelPos.relative(dir);
+            if (!level.isLoaded(signPos)) {
+                continue;
+            }
             BlockEntity be = level.getBlockEntity(signPos);
             if (be instanceof SignBlockEntity sign) {
                 String parsed = parseWoodFromSignMessages(sign.getText(SignTextSlot.FRONT).getMessages(false));
