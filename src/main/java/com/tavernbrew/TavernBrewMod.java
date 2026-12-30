@@ -5,6 +5,7 @@ import com.tavernbrew.alcohol.AlcoholManager;
 import com.tavernbrew.brewing.CauldronBrewHandler;
 import com.tavernbrew.command.BrewCommand;
 import com.tavernbrew.command.BrewDebugCommand;
+import com.tavernbrew.compat.FestiveWinterCompat;
 import com.tavernbrew.component.BrewDataComponents;
 import com.tavernbrew.config.ConfigManager;
 import com.tavernbrew.item.BrewItems;
@@ -37,6 +38,7 @@ public final class TavernBrewMod implements ModInitializer {
 
         BrewDataComponents.register();
         BrewItems.register();
+        FestiveWinterCompat.init();
         TripEffectService.register();
         BarrelAgingHelper.register();
         CauldronBrewHandler.register();

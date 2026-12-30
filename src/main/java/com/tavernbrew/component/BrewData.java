@@ -37,6 +37,7 @@ public record BrewData(
     public static final String TAG_SCORCHED = "SCORCHED";
     public static final String TAG_CRYSTAL_PURE = "CRYSTAL_PURE";
     public static final String TAG_PSYCHEDELIC = "PSYCHEDELIC";
+    public static final String TAG_BIFROST_INFUSED = "BIFROST_INFUSED";
 
     public static final BrewData DEFAULT_SLOP = new BrewData(
             SLOP_ID, 0, 0, 0L, 0L, BARREL_NONE, "", true
@@ -139,6 +140,22 @@ public record BrewData(
         return tags.contains(TAG_PSYCHEDELIC);
     }
 
+    public boolean isBifrostInfused() {
+        return tags.contains(TAG_BIFROST_INFUSED);
+    }
+
+    public BrewData withBifrostInfused() {
+        if (isBifrostInfused()) {
+            return this;
+        }
+        java.util.ArrayList<String> next = new java.util.ArrayList<>(tags);
+        next.add(TAG_BIFROST_INFUSED);
+        return new BrewData(
+                recipeId, brewQuality, stars, agingStartEpoch, agedSeconds, barrelType, brewerName, finalized,
+                brewerUuid, barrelStartEpochSec, barrelY, dimensionId, ageTier, finalQuality, next
+        );
+    }
+
     public boolean hasBarrelHistory() {
         return barrelStartEpochSec > 0L || agedSeconds > 0L
                 || (!BARREL_NONE.equalsIgnoreCase(barrelType) && !"any".equalsIgnoreCase(barrelType));
@@ -157,6 +174,16 @@ public record BrewData(
     }
 
     public BrewData withAgingStarted(long nowEpochSec, BarrelWood wood, int y, Identifier dim) {
+        return withAgingStarted(nowEpochSec, wood, y, dim, isBifrostInfused());
+    }
+
+    public BrewData withAgingStarted(long nowEpochSec, BarrelWood wood, int y, Identifier dim, boolean bifrostInfused) {
+        List<String> nextTags = tags;
+        if (bifrostInfused && !tags.contains(TAG_BIFROST_INFUSED)) {
+            java.util.ArrayList<String> copy = new java.util.ArrayList<>(tags);
+            copy.add(TAG_BIFROST_INFUSED);
+            nextTags = List.copyOf(copy);
+        }
         return new BrewData(
                 recipeId,
                 brewQuality,
@@ -172,7 +199,7 @@ public record BrewData(
                 dim != null ? dim.toString() : "minecraft:overworld",
                 AgeTier.FRESH.name(),
                 finalQuality,
-                tags
+                nextTags
         );
     }
 
@@ -244,6 +271,16 @@ public record BrewData(
     }
 
     public BarrelData toBarrelPassport(long fallbackStartEpochSec, BarrelWood fallbackWood, int fallbackY, Identifier fallbackDim) {
+        return toBarrelPassport(fallbackStartEpochSec, fallbackWood, fallbackY, fallbackDim, isBifrostInfused());
+    }
+
+    public BarrelData toBarrelPassport(
+            long fallbackStartEpochSec,
+            BarrelWood fallbackWood,
+            int fallbackY,
+            Identifier fallbackDim,
+            boolean bifrostInfused
+    ) {
         long start = agingStartEpoch > 0L ? agingStartEpoch
                 : (barrelStartEpochSec > 0L ? barrelStartEpochSec : fallbackStartEpochSec);
         BarrelWood wood = (!BARREL_NONE.equalsIgnoreCase(barrelType) && !"any".equalsIgnoreCase(barrelType))
@@ -258,7 +295,8 @@ public record BrewData(
                 Math.clamp(brewQuality / 100.0f, 0.0f, 1.0f),
                 wood,
                 barrelStartEpochSec > 0L || agingStartEpoch > 0L ? barrelY : fallbackY,
-                dim
+                dim,
+                bifrostInfused || isBifrostInfused()
         );
     }
 }

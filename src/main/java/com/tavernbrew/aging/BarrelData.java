@@ -19,7 +19,8 @@ public record BarrelData(
         float baseQuality,
         BarrelWood woodType,
         int barrelY,
-        Identifier dimensionId
+        Identifier dimensionId,
+        boolean bifrostInfused
 ) {
     public static final UUID NIL_UUID = new UUID(0L, 0L);
     public static final Identifier OVERWORLD_ID = Identifier.withDefaultNamespace("overworld");
@@ -39,7 +40,8 @@ public record BarrelData(
             Codec.FLOAT.optionalFieldOf("base_quality", 0.5f).forGetter(BarrelData::baseQuality),
             BarrelWood.CODEC.optionalFieldOf("wood_type", BarrelWood.OAK).forGetter(BarrelData::woodType),
             Codec.INT.optionalFieldOf("barrel_y", 64).forGetter(BarrelData::barrelY),
-            Identifier.CODEC.optionalFieldOf("dimension_id", OVERWORLD_ID).forGetter(BarrelData::dimensionId)
+            Identifier.CODEC.optionalFieldOf("dimension_id", OVERWORLD_ID).forGetter(BarrelData::dimensionId),
+            Codec.BOOL.optionalFieldOf("bifrost_infused", false).forGetter(BarrelData::bifrostInfused)
     ).apply(instance, BarrelData::new));
 
     public BarrelData {
@@ -50,6 +52,26 @@ public record BarrelData(
         baseQuality = Math.clamp(baseQuality, 0.0f, 1.0f);
         woodType = woodType != null ? woodType : BarrelWood.OAK;
         dimensionId = dimensionId != null ? dimensionId : OVERWORLD_ID;
+    }
+
+    public BarrelData(
+            Identifier recipeId,
+            UUID brewerUuid,
+            String brewerName,
+            long startEpochSec,
+            float baseQuality,
+            BarrelWood woodType,
+            int barrelY,
+            Identifier dimensionId
+    ) {
+        this(recipeId, brewerUuid, brewerName, startEpochSec, baseQuality, woodType, barrelY, dimensionId, false);
+    }
+
+    public BarrelData withBifrostInfused(boolean infused) {
+        if (this.bifrostInfused == infused) {
+            return this;
+        }
+        return new BarrelData(recipeId, brewerUuid, brewerName, startEpochSec, baseQuality, woodType, barrelY, dimensionId, infused);
     }
 
     public String recipeKey() {

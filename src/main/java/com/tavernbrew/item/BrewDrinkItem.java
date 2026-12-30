@@ -6,6 +6,7 @@ import com.tavernbrew.aging.AgingCalculator;
 import com.tavernbrew.aging.BarrelData;
 import com.tavernbrew.aging.BarrelWood;
 import com.tavernbrew.alcohol.AlcoholManager;
+import com.tavernbrew.compat.FestiveWinterCompat;
 import com.tavernbrew.component.BrewData;
 import com.tavernbrew.component.BrewDataComponents;
 import com.tavernbrew.config.BrewRecipe;
@@ -124,8 +125,10 @@ public class BrewDrinkItem extends SimplePolymerItem {
 
         SealedEffectProfile profile = resolveSealedProfile(data, recipe);
 
-        if (recipe.warming && !data.isScorched()) {
-            player.setTicksFrozen(0);
+        boolean grantsWinterWarmth = !data.isScorched()
+                && (recipe.warming || "beer_winter".equalsIgnoreCase(recipe.category) || data.isBifrostInfused());
+        if (grantsWinterWarmth) {
+            FestiveWinterCompat.clearFrostbiteAndGrantWarmth(player, 30);
         }
 
         int stars = Math.clamp(data.stars(), 1, 5);
@@ -400,7 +403,12 @@ public class BrewDrinkItem extends SimplePolymerItem {
                             .withStyle(style -> style.withItalic(false).withColor(TextColor.fromRgb(profileRgb)))));
         }
 
-        // 4. Пивовар: ник создателя партии
+        // 4. Свет Биврёста (если активно при закладке/розливе во время Фимбульветра)
+        if (data.isBifrostInfused()) {
+            lore.add(buildGradientComponent("✦ Свет Биврёста", 0x5CE1E6, 0xB388FF));
+        }
+
+        // 5. Пивовар: ник создателя партии
         if (data.brewerName() != null && !data.brewerName().isBlank()) {
             lore.add(Component.literal("Пивовар: ")
                     .withStyle(style -> style.withItalic(false).withColor(ChatFormatting.GRAY))
@@ -482,6 +490,31 @@ public class BrewDrinkItem extends SimplePolymerItem {
         }
 
         stack.set(DataComponents.LORE, new ItemLore(lore));
+    }
+
+    public static Component buildGradientComponent(String text, int startRgb, int endRgb) {
+        var root = Component.empty();
+        if (text == null || text.isEmpty()) {
+            return root;
+        }
+        int r1 = (startRgb >> 16) & 0xFF;
+        int g1 = (startRgb >> 8) & 0xFF;
+        int b1 = startRgb & 0xFF;
+        int r2 = (endRgb >> 16) & 0xFF;
+        int g2 = (endRgb >> 8) & 0xFF;
+        int b2 = endRgb & 0xFF;
+
+        int len = text.length();
+        for (int i = 0; i < len; i++) {
+            float t = len > 1 ? (float) i / (float) (len - 1) : 0.0f;
+            int r = Math.round(r1 + (r2 - r1) * t);
+            int g = Math.round(g1 + (g2 - g1) * t);
+            int b = Math.round(b1 + (b2 - b1) * t);
+            int rgb = (r << 16) | (g << 8) | b;
+            root.append(Component.literal(String.valueOf(text.charAt(i)))
+                    .withStyle(style -> style.withItalic(false).withColor(TextColor.fromRgb(rgb))));
+        }
+        return root;
     }
 
     public static String localizeBarrel(String barrelType) {

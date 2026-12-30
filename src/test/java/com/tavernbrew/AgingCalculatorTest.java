@@ -4,6 +4,7 @@ import com.tavernbrew.aging.AgeTier;
 import com.tavernbrew.aging.AgingCalculator;
 import com.tavernbrew.aging.BarrelData;
 import com.tavernbrew.aging.BarrelWood;
+import com.tavernbrew.compat.FestiveWinterCompat;
 import com.tavernbrew.config.BrewRecipe;
 import com.tavernbrew.config.ConfigManager;
 import com.tavernbrew.config.TavernBrewConfig;
@@ -155,13 +156,52 @@ class AgingCalculatorTest {
     }
 
     @Test
-    void tripEffectPayloadRoundTripsExactFiveFieldsMatchingMouseVsWireFormat() {
+    void bifrostInfusedAddsTenPercentQualityAndUnlocksVintageAndGrandReserve() {
+        BrewRecipe cider = recipe("apple_cider"); // prefers CHERRY, so OAK gives no wood bonus
+        long at7Days = BASE_EPOCH + 7L * 24L * 3600L;
+        long at30Days = BASE_EPOCH + 30L * 24L * 3600L;
+
+        BarrelData normal = new BarrelData(
+                BarrelData.toRecipeIdentifier("apple_cider"),
+                UUID.randomUUID(), "Nord", BASE_EPOCH, 0.56f, BarrelWood.OAK, 64, BarrelData.OVERWORLD_ID, false
+        );
+        BarrelData infused = normal.withBifrostInfused(true);
+
+        AgingCalculator.AgingResult normal7d = AgingCalculator.evaluate(normal, cider, at7Days, cfg);
+        AgingCalculator.AgingResult infused7d = AgingCalculator.evaluate(infused, cider, at7Days, cfg);
+
+        assertEquals(0.86f, normal7d.finalQuality(), 0.01f);
+        assertEquals(AgeTier.AGED, normal7d.tier());
+        assertFalse(normal7d.bifrostInfused());
+
+        assertEquals(0.96f, infused7d.finalQuality(), 0.01f, "bifrostInfused must add +0.10 to final quality");
+        assertEquals(AgeTier.VINTAGE, infused7d.tier(), "+0.10 Bifrost bonus must lift 0.86 -> 0.96 into VINTAGE");
+        assertTrue(infused7d.bifrostInfused());
+        assertTrue(infused7d.glint());
+        assertTrue(infused7d.buildTags().contains("BIFROST_INFUSED"));
+
+        AgingCalculator.AgingResult normal30d = AgingCalculator.evaluate(normal, cider, at30Days, cfg);
+        AgingCalculator.AgingResult infused30d = AgingCalculator.evaluate(infused, cider, at30Days, cfg);
+        assertEquals(AgeTier.AGED, normal30d.tier());
+        assertEquals(AgeTier.GRAND_RESERVE, infused30d.tier(), "+0.10 Bifrost bonus must unlock GRAND_RESERVE at 30d");
+    }
+
+    @Test
+    void festiveWinterCompatIsSafeWithoutModLoaded() {
+        FestiveWinterCompat.setTestOverride(null);
+        assertFalse(FestiveWinterCompat.isFimbulvetrActive(null));
+        assertEquals(0, FestiveWinterCompat.getRemainingSeconds(null));
+    }
+
+    @Test
+    void tripEffectPayloadRoundTripsExactSixFieldsInStrictOrder() {
         TripEffectPayload original = new TripEffectPayload(
-                TripEffectPayload.MODE_TINY_PLANET,
-                0.95f,
+                TripEffectPayload.MODE_ASTRAL_PLANET,
+                1.0f,
                 0.45f,
                 400,
-                35
+                50,
+                160.0f
         );
         var buf = Unpooled.buffer();
         TripEffectPayload.CODEC.encode(buf, original);
@@ -169,8 +209,6 @@ class AgingCalculatorTest {
         assertEquals(0, buf.readableBytes(), "Codec must consume every byte");
         assertEquals(original, decoded);
         assertEquals("brewing:trip_effect", TripEffectPayload.ID.id().toString());
-        assertEquals("TINY_PLANET", TripEffectPayload.toClientWireMode(TripEffectPayload.MODE_ASTRAL_PLANET));
-        assertEquals("SWAY", TripEffectPayload.toClientWireMode(TripEffectPayload.MODE_SWAY));
-        assertEquals("NONE", TripEffectPayload.toClientWireMode(TripEffectPayload.MODE_NONE));
+        assertEquals(new TripEffectPayload("NONE", 0.0f, 0.0f, 0, 20, 0.0f), TripEffectPayload.resetPayload());
     }
 }

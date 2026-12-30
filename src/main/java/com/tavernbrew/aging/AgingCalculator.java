@@ -53,6 +53,7 @@ public final class AgingCalculator {
             boolean scorched,
             boolean crystalPure,
             boolean psychedelic,
+            boolean bifrostInfused,
             boolean glint,
             boolean woodMatched,
             double positiveDurationMultiplier,
@@ -66,7 +67,7 @@ public final class AgingCalculator {
             @Nullable AgeTier nextTier
     ) {
         public List<String> buildTags() {
-            List<String> tags = new ArrayList<>(3);
+            List<String> tags = new ArrayList<>(4);
             if (scorched) {
                 tags.add("SCORCHED");
             }
@@ -75,6 +76,9 @@ public final class AgingCalculator {
             }
             if (psychedelic) {
                 tags.add("PSYCHEDELIC");
+            }
+            if (bifrostInfused) {
+                tags.add("BIFROST_INFUSED");
             }
             return List.copyOf(tags);
         }
@@ -135,7 +139,9 @@ public final class AgingCalculator {
         double agingGain = Math.sqrt(maturityRatio) * c.maxAgingQualityGain;
 
         double qualityCap = isCellar ? (1.0 + c.cellarQualityCapBonus) : 1.0;
-        double rawQuality = data.baseQuality() + agingGain + woodQualityBonus;
+        boolean bifrostInfused = data.bifrostInfused();
+        double bifrostBonus = bifrostInfused ? c.bifrostQualityBonus : 0.0;
+        double rawQuality = data.baseQuality() + agingGain + woodQualityBonus + bifrostBonus;
 
         if (scorched) {
             rawQuality = Math.min(0.55, Math.max(0.10, rawQuality - c.scorchedQualityPenalty));
@@ -250,6 +256,7 @@ public final class AgingCalculator {
                 scorched,
                 crystalPure,
                 psychedelic,
+                bifrostInfused,
                 glint,
                 woodMatched,
                 positiveDurationMult,

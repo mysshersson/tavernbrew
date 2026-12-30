@@ -14,6 +14,7 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.BooleanArgument;
 import net.minecraft.commands.arguments.DoubleArgument;
 import net.minecraft.commands.arguments.FloatArgument;
 import net.minecraft.commands.arguments.IdentifierArgument;
@@ -102,8 +103,19 @@ public final class BrewDebugCommand {
                                                                         DoubleArgument.getDouble(ctx, "hours"),
                                                                         StringArgument.getString(ctx, "wood"),
                                                                         IntegerArgument.getInteger(ctx, "y"),
-                                                                        IdentifierArgument.getId(ctx, "dimension")
-                                                                ))))))))
+                                                                        IdentifierArgument.getId(ctx, "dimension"),
+                                                                        false
+                                                                ))
+                                                                .then(Commands.argument("bifrost", BooleanArgument.bool())
+                                                                        .executes(ctx -> executeSimulate(
+                                                                                ctx.getSource(),
+                                                                                StringArgument.getString(ctx, "recipe"),
+                                                                                DoubleArgument.getDouble(ctx, "hours"),
+                                                                                StringArgument.getString(ctx, "wood"),
+                                                                                IntegerArgument.getInteger(ctx, "y"),
+                                                                                IdentifierArgument.getId(ctx, "dimension"),
+                                                                                BooleanArgument.getBool(ctx, "bifrost")
+                                                                        )))))))))
                 .then(tripNode)
         );
     }
@@ -138,7 +150,8 @@ public final class BrewDebugCommand {
             double hours,
             String woodRaw,
             int barrelY,
-            Identifier dimensionId
+            Identifier dimensionId,
+            boolean bifrostInfused
     ) {
         if (!(source.getEntity() instanceof ServerPlayer player)) {
             source.sendFailure(Component.literal("Команда /brewdebug simulate доступна только игрокам."));
@@ -162,7 +175,8 @@ public final class BrewDebugCommand {
                 0.85f,
                 wood,
                 barrelY,
-                dimensionId
+                dimensionId,
+                bifrostInfused
         );
 
         AgingCalculator.AgingResult result = AgingCalculator.evaluate(passport, recipe, nowEpochSec);
@@ -202,25 +216,25 @@ public final class BrewDebugCommand {
         }
 
         float rollSpeed = switch (mode) {
-            case TripEffectPayload.MODE_SWAY -> 1.20f;
+            case TripEffectPayload.MODE_SWAY -> 0.85f;
             case TripEffectPayload.MODE_TINY_PLANET -> 0.35f;
             case TripEffectPayload.MODE_ASTRAL_PLANET -> 0.45f;
             default -> 0.5f;
         };
-        int fadeTicks = TripEffectPayload.MODE_ASTRAL_PLANET.equals(mode) ? 40 : 30;
+        int fadeTicks = TripEffectPayload.MODE_ASTRAL_PLANET.equals(mode) ? 50 : 40;
+        float maxAltitude = TripEffectPayload.MODE_ASTRAL_PLANET.equals(mode) ? 160.0f : 0.0f;
         int durationTicks = Math.max(20, seconds * 20);
 
         boolean sentToMouseVs = TripEffectService.sendTrip(
-                player, mode, intensity, rollSpeed, durationTicks, fadeTicks
+                player, mode, intensity, rollSpeed, durationTicks, fadeTicks, maxAltitude
         );
 
-        String wireMode = TripEffectPayload.toClientWireMode(mode);
         String transport = sentToMouseVs
-                ? "отправлен пакет brewing:trip_effect [" + wireMode + "] (mousevs)"
+                ? "отправлен пакет brewing:trip_effect (mousevs)"
                 : "ванильный фоллбэк (клиент без mousevs)";
         source.sendSuccess(() -> Component.literal(String.format(
-                        "✦ Trip [%s] intensity=%.2f, %d сек. — %s",
-                        mode, intensity, seconds, transport))
+                        "✦ Trip [%s] intensity=%.2f, %d сек., alt=%.0f — %s",
+                        mode, intensity, seconds, maxAltitude, transport))
                 .withStyle(style -> style.withColor(TextColor.fromRgb(0xC77DFF))), false);
         return 1;
     }

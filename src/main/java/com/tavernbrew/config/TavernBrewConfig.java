@@ -107,6 +107,11 @@ public final class TavernBrewConfig {
     public int bottlesPerCauldron = 3;
 
     /**
+     * Optional override for festive_winter FimbulvetrApi fully-qualified class name (leave blank for auto-detection).
+     */
+    public String festiveWinterApiClass = "";
+
+    /**
      * Configurable coefficients for zero-tick lazy barrel aging (AgingCalculator).
      */
     public AgingConfig aging = new AgingConfig();
@@ -144,5 +149,7 @@ public final class TavernBrewConfig {
         public double vintageDurationBonus = 0.35;
         public double vintageHangoverReduction = 0.90;
         public double grandReserveDurationBonus = 0.50;
+
+        public double bifrostQualityBonus = 0.10;
     }
 }

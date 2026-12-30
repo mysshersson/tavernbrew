@@ -1,6 +1,7 @@
 package com.tavernbrew.aging;
 
 import com.tavernbrew.brewing.BrewCalculator;
+import com.tavernbrew.compat.FestiveWinterCompat;
 import com.tavernbrew.component.BrewData;
 import com.tavernbrew.component.BrewDataComponents;
 import com.tavernbrew.config.BrewRecipe;
@@ -102,8 +103,10 @@ public final class BarrelAgingHelper {
         }
 
         long nowUnixSec = Instant.now().getEpochSecond();
-        BrewRecipe recipe = ConfigManager.getRecipe(passport.recipeKey()).orElse(null);
-        AgingCalculator.AgingResult eval = AgingCalculator.evaluate(passport, recipe, nowUnixSec);
+        boolean fimbulvetrNow = FestiveWinterCompat.isFimbulvetrActive(level);
+        BarrelData inspectPassport = fimbulvetrNow ? passport.withBifrostInfused(true) : passport;
+        BrewRecipe recipe = ConfigManager.getRecipe(inspectPassport.recipeKey()).orElse(null);
+        AgingCalculator.AgingResult eval = AgingCalculator.evaluate(inspectPassport, recipe, nowUnixSec);
 
         String recipeName = recipe != null ? recipe.displayName : passport.recipeKey();
         String elapsedText = AgingCalculator.formatDurationHours(eval.realHours());
@@ -158,6 +161,10 @@ public final class BarrelAgingHelper {
                 serverPlayer.sendSystemMessage(Component.literal("   ✦ До тира «" + eval.nextTier().displayName() + "»: ещё "
                                 + AgingCalculator.formatDurationHours(eval.hoursToNextTier()))
                         .withStyle(style -> style.withColor(TextColor.fromRgb(0xA5D8FF))));
+            }
+            if (eval.bifrostInfused()) {
+                serverPlayer.sendSystemMessage(Component.literal("   ")
+                        .append(BrewDrinkItem.buildGradientComponent("✦ Свет Биврёста (+10% к качеству)", 0x5CE1E6, 0xB388FF)));
             }
         }
 
@@ -224,6 +231,7 @@ public final class BarrelAgingHelper {
 
         long nowWorldSec = currentWorldSeconds(level);
         long nowUnixSec = Instant.now().getEpochSecond();
+        boolean fimbulvetrNow = level instanceof ServerLevel sl && FestiveWinterCompat.isFimbulvetrActive(sl);
         long daySeconds = ConfigManager.getConfig().agingDaySeconds;
         BarrelWood detectedWood = detectBarrelWood(level, barrel.getBlockPos());
         Identifier dimId = level.dimension().identifier();
@@ -267,6 +275,9 @@ public final class BarrelAgingHelper {
                         && barrelPassport.startEpochSec() > 0L)
                         ? barrelPassport
                         : data.toBarrelPassport(data.agingStartEpoch(), detectedWood, barrelY, dimId);
+                if (fimbulvetrNow || data.isBifrostInfused()) {
+                    effectivePassport = effectivePassport.withBifrostInfused(true);
+                }
                 AgingCalculator.AgingResult result = AgingCalculator.evaluate(effectivePassport, recipe, nowUnixSec);
                 updated = data.withCraftAgingFinalized(effectivePassport, result);
             }
@@ -293,6 +304,7 @@ public final class BarrelAgingHelper {
         }
 
         long nowUnixSec = Instant.now().getEpochSecond();
+        boolean fimbulvetrNow = level instanceof ServerLevel sl && FestiveWinterCompat.isFimbulvetrActive(sl);
         BarrelWood wood = detectBarrelWood(level, barrel.getBlockPos());
         Identifier dimId = level.dimension().identifier();
         int barrelY = barrel.getBlockPos().getY();
@@ -314,11 +326,12 @@ public final class BarrelAgingHelper {
                 continue;
             }
 
-            BrewData aging = data.withAgingStarted(nowUnixSec, wood, barrelY, dimId);
+            boolean bifrost = fimbulvetrNow || data.isBifrostInfused();
+            BrewData aging = data.withAgingStarted(nowUnixSec, wood, barrelY, dimId, bifrost);
             stack.set(BrewDataComponents.BREW_DATA, aging);
             BrewDrinkItem.refreshPresentation(stack);
             if (firstPassport == null) {
-                firstPassport = aging.toBarrelPassport(nowUnixSec, wood, barrelY, dimId);
+                firstPassport = aging.toBarrelPassport(nowUnixSec, wood, barrelY, dimId, bifrost);
             }
             changed = true;
         }

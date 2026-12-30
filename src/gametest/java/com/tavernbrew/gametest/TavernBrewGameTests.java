@@ -13,6 +13,7 @@ import com.tavernbrew.brewing.BrewCalculator;
 import com.tavernbrew.brewing.BrewSession;
 import com.tavernbrew.brewing.CauldronBrewHandler;
 import com.tavernbrew.brewing.CauldronBrewState;
+import com.tavernbrew.compat.FestiveWinterCompat;
 import com.tavernbrew.component.BrewData;
 import com.tavernbrew.component.BrewDataComponents;
 import com.tavernbrew.config.ConfigManager;
@@ -635,6 +636,99 @@ public final class TavernBrewGameTests {
         helper.assertTrue("TINY_PLANET".equals(TripEffectService.getActiveTripMode(player.getUUID())),
                 "Whiskey (36% strong spirit) must immediately trigger TINY_PLANET trip");
         TripEffectService.resetTrip(player, false);
+
+        helper.succeed();
+    }
+
+    @GameTest
+    public void bifrostFimbulvetrSynergyLoreAndWarmthCompat(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+
+        int[] warmthImmunityGranted = {0};
+        FestiveWinterCompat.setTestOverride(new FestiveWinterCompat.Bridge() {
+            @Override
+            public boolean isActive(ServerLevel lvl) {
+                return true;
+            }
+
+            @Override
+            public int getRemainingSeconds(ServerLevel lvl) {
+                return 300;
+            }
+
+            @Override
+            public boolean clearFrostbiteAndGrantWarmth(ServerPlayer p, int immunitySeconds) {
+                warmthImmunityGranted[0] = immunitySeconds;
+                p.setTicksFrozen(0);
+                return true;
+            }
+
+            @Override
+            public String describeStatus() {
+                return "MockFimbulvetrApi";
+            }
+        });
+
+        try {
+            ServerPlayer player = helper.makeMockServerPlayerInLevel();
+            player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+            player.getInventory().clearContent();
+            player.removeAllEffects();
+            player.setTicksFrozen(120);
+
+            CommandSourceStack opSource = server.createCommandSourceStack().withEntity(player);
+            server.getCommands().performPrefixedCommand(opSource,
+                    "/brewdebug simulate crimson_nectar 168 crimson 42 minecraft:the_nether true");
+
+            ItemStack bifrostBottle = ItemStack.EMPTY;
+            for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+                ItemStack s = player.getInventory().getItem(i);
+                if (s.is(BrewItems.BREW_DRINK)) {
+                    bifrostBottle = s;
+                    break;
+                }
+            }
+            helper.assertTrue(!bifrostBottle.isEmpty(), "Expected /brewdebug simulate ... true to give Bifrost bottle");
+            BrewData data = bifrostBottle.get(BrewDataComponents.BREW_DATA);
+            helper.assertTrue(data != null && data.isBifrostInfused() && data.isPsychedelic(),
+                    "Expected BIFROST_INFUSED and PSYCHEDELIC tags");
+            helper.assertTrue(data.resolvedAgeTier() == AgeTier.VINTAGE, "Expected VINTAGE tier");
+            helper.assertTrue(Boolean.TRUE.equals(bifrostBottle.get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
+                    "Expected glint on Vintage Bifrost bottle");
+
+            var lore = bifrostBottle.get(DataComponents.LORE);
+            helper.assertTrue(lore != null, "Expected lore on Bifrost bottle");
+            String joined = lore.lines().stream().map(Component::getString).reduce("", (a, b) -> a + "\n" + b);
+            helper.assertTrue(joined.contains("✦ Свет Биврёста"),
+                    "Expected Bifrost gradient lore line '✦ Свет Биврёста', got: " + joined);
+
+            // Drinking Bifrost-infused Vintage Crimson Nectar clears frostbite via compat (30s) and triggers ASTRAL_PLANET
+            BrewItems.BREW_DRINK.finishUsingItem(bifrostBottle, level, player);
+            helper.assertTrue(warmthImmunityGranted[0] == 30,
+                    "Expected clearFrostbiteAndGrantWarmth(player, 30), got " + warmthImmunityGranted[0]);
+            helper.assertTrue(player.getTicksFrozen() == 0, "Expected freeze ticks cleared to 0");
+            helper.assertTrue("ASTRAL_PLANET".equals(TripEffectService.getActiveTripMode(player.getUUID())),
+                    "Expected ASTRAL_PLANET trip on Vintage Psychedelic Bifrost bottle, got " + TripEffectService.getActiveTripMode(player.getUUID()));
+            TripEffectService.resetTrip(player, false);
+
+            // Laying a barrel while Fimbulvetr is active automatically stamps bifrostInfused=true on BarrelData passport
+            BlockPos barrelRel = new BlockPos(1, 2, 1);
+            BlockPos barrelAbs = helper.absolutePos(barrelRel);
+            helper.setBlock(barrelRel, Blocks.BARREL.defaultBlockState());
+            BarrelBlockEntity barrel = (BarrelBlockEntity) level.getBlockEntity(barrelAbs);
+            helper.assertTrue(barrel != null, "Expected BarrelBlockEntity");
+            barrel.setItem(0, BrewDrinkItem.createDrinkStack(
+                    new BrewData("mead", 80, 3, 0L, 0L, BrewData.BARREL_NONE, "Skald", false)
+            ));
+            barrel.startOpen(player);
+            barrel.stopOpen(player);
+            BarrelData passport = ((BarrelPassportHolder) barrel).tavernbrew$getPassport();
+            helper.assertTrue(passport != null && passport.bifrostInfused(),
+                    "Expected barrel laid during active Fimbulvetr to have bifrostInfused=true");
+        } finally {
+            FestiveWinterCompat.setTestOverride(null);
+        }
 
         helper.succeed();
     }

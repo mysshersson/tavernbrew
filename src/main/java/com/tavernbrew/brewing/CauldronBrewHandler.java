@@ -1,6 +1,7 @@
 package com.tavernbrew.brewing;
 
 import com.tavernbrew.aging.BarrelAgingHelper;
+import com.tavernbrew.compat.FestiveWinterCompat;
 import com.tavernbrew.component.BrewData;
 import com.tavernbrew.config.BrewRecipe;
 import com.tavernbrew.config.ConfigManager;
@@ -195,6 +196,10 @@ public final class CauldronBrewHandler {
                         brewerName
                 ).withBrewerUuid(player.getUUID()))
                 .orElse(new BrewData(BrewData.SLOP_ID, 0, 0, 0L, 0L, BrewData.BARREL_NONE, brewerName, true));
+
+        if (!brewData.isSlop() && FestiveWinterCompat.isFimbulvetrActive(level)) {
+            brewData = brewData.withBifrostInfused();
+        }
 
         ItemStack drinkStack = BrewDrinkItem.createDrinkStack(brewData);
         Component drinkName = drinkStack.getHoverName().copy();
