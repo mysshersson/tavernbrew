@@ -131,8 +131,9 @@ public final class BarrelAgingHelper {
         int tierRgb = eval.scorched() ? 0xE8590C : eval.tier().colorRgb();
 
         // Compact actionbar readout
+        String starsText = "★".repeat(Math.clamp(eval.stars(), 1, 5)) + "☆".repeat(5 - Math.clamp(eval.stars(), 1, 5));
         StringBuilder overlay = new StringBuilder();
-        overlay.append("🪵 ").append(recipeName)
+        overlay.append("🪵 ").append(recipeName).append(' ').append(starsText)
                 .append(" • ").append(elapsedText)
                 .append(" • ").append(qualityPct).append("% (").append(tierLabel).append(")");
         if (eval.scorched()) {
@@ -147,7 +148,7 @@ public final class BarrelAgingHelper {
         // Detailed chat readout
         serverPlayer.sendSystemMessage(Component.literal("🪵 Бочка: ")
                 .withStyle(style -> style.withColor(TextColor.fromRgb(0xF5B841)))
-                .append(Component.literal(recipeName)
+                .append(Component.literal(recipeName + " " + starsText)
                         .withStyle(style -> style.withBold(true).withColor(TextColor.fromRgb(tierRgb))))
                 .append(Component.literal(" (" + eval.wood().displayName() + " • " + eval.zone().displayName() + ", Y: " + eval.barrelY() + ")")
                         .withStyle(style -> style.withColor(TextColor.fromRgb(0xC9B99B)))));
@@ -172,6 +173,18 @@ public final class BarrelAgingHelper {
                                 + AgingCalculator.formatDurationHours(eval.remainingSafeNetherHours())
                                 + "! Для безопасности используйте Багровое или Искажённое дерево.")
                         .withStyle(style -> style.withColor(TextColor.fromRgb(0xFF922B))));
+            }
+            if (recipe != null && recipe.agingRequired && eval.stars() < 5) {
+                double targetEffHours = AgingCalculator.requiredStarMaturationHours(recipe, ConfigManager.getConfig().agingDaySeconds);
+                if (eval.effectiveHours() < targetEffHours) {
+                    double speed = eval.realHours() > 0.0001 ? (eval.effectiveHours() / eval.realHours())
+                            : (eval.zone() == AgingCalculator.EnvironmentZone.NETHER ? ConfigManager.getConfig().aging.netherSpeedMultiplier
+                            : (eval.zone() == AgingCalculator.EnvironmentZone.HIGHLAND ? ConfigManager.getConfig().aging.highlandSpeedMultiplier : 1.0));
+                    double remRealHours = Math.max(0.0, (targetEffHours - eval.effectiveHours()) / Math.max(0.01, speed));
+                    serverPlayer.sendSystemMessage(Component.literal("   ★ До полной выдержки (5★): ещё "
+                                    + AgingCalculator.formatDurationHours(remRealHours))
+                            .withStyle(style -> style.withColor(TextColor.fromRgb(0xFFD15C))));
+                }
             }
             if (eval.nextTier() != null && eval.hoursToNextTier() > 0.0) {
                 serverPlayer.sendSystemMessage(Component.literal("   ✦ До тира «" + eval.nextTier().displayName() + "»: ещё "

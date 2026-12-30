@@ -246,6 +246,8 @@ public final class TavernBrewGameTests {
         BrewData peek2Min = barrel.getItem(0).get(BrewDataComponents.BREW_DATA);
         helper.assertTrue(peek2Min != null && !peek2Min.isAging() && peek2Min.agedSeconds() == 120L,
                 "Peeking at 2 min should display 2 min aged, got " + (peek2Min != null ? peek2Min.agedSeconds() : -1));
+        helper.assertTrue(peek2Min.stars() == 3,
+                "Aging-required Jagermeister must stay at 3 stars after only 2 min in barrel, got " + peek2Min.stars());
         // Close barrel with bottle STILL inside -> must resume aging from original timestamp!
         barrel.stopOpen(player);
         BrewData resumedData = barrel.getItem(0).get(BrewDataComponents.BREW_DATA);

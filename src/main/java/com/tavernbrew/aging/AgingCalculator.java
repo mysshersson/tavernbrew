@@ -89,7 +89,10 @@ public final class AgingCalculator {
 
     public static AgingResult evaluate(BarrelData data, @Nullable BrewRecipe recipe, long nowEpochSec) {
         TavernBrewConfig cfg = ConfigManager.getConfig();
-        return evaluate(data, recipe, nowEpochSec, cfg != null && cfg.aging != null ? cfg.aging : new TavernBrewConfig.AgingConfig());
+        long agingDaySec = cfg != null ? cfg.agingDaySeconds : 1200L;
+        return evaluate(data, recipe, nowEpochSec,
+                cfg != null && cfg.aging != null ? cfg.aging : new TavernBrewConfig.AgingConfig(),
+                agingDaySec);
     }
 
     public static AgingResult evaluate(
@@ -97,6 +100,18 @@ public final class AgingCalculator {
             @Nullable BrewRecipe recipe,
             long nowEpochSec,
             TavernBrewConfig.AgingConfig cfg
+    ) {
+        TavernBrewConfig rootCfg = ConfigManager.getConfig();
+        long agingDaySec = rootCfg != null ? rootCfg.agingDaySeconds : 1200L;
+        return evaluate(data, recipe, nowEpochSec, cfg, agingDaySec);
+    }
+
+    public static AgingResult evaluate(
+            BarrelData data,
+            @Nullable BrewRecipe recipe,
+            long nowEpochSec,
+            TavernBrewConfig.AgingConfig cfg,
+            long agingDaySeconds
     ) {
         TavernBrewConfig.AgingConfig c = cfg != null ? cfg : new TavernBrewConfig.AgingConfig();
         BarrelWood wood = data.woodType();
@@ -198,7 +213,7 @@ public final class AgingCalculator {
         }
 
         boolean glint = !scorched && tier.grantsGlint();
-        int stars = computeStars(finalQuality, tier, scorched);
+        int stars = computeStars(finalQuality, tier, scorched, recipe, effectiveHours, agingDaySeconds);
 
         // Effect & hangover multipliers
         double positiveDurationMult = 1.0;
@@ -316,23 +331,57 @@ public final class AgingCalculator {
         };
     }
 
+    public static double requiredStarMaturationHours(@Nullable BrewRecipe recipe, long agingDaySeconds) {
+        if (recipe == null || !recipe.agingRequired) {
+            return 0.0;
+        }
+        double targetDays = recipe.optimalAgingDays > 0.0 ? recipe.optimalAgingDays : 1.0;
+        long safeDaySec = Math.max(60L, agingDaySeconds);
+        return (targetDays * safeDaySec) / 3600.0;
+    }
+
     public static int computeStars(float finalQuality, AgeTier tier, boolean scorched) {
+        return computeStars(finalQuality, tier, scorched, null, Double.POSITIVE_INFINITY, 1200L);
+    }
+
+    public static int computeStars(
+            float finalQuality,
+            AgeTier tier,
+            boolean scorched,
+            @Nullable BrewRecipe recipe,
+            double effectiveHours,
+            long agingDaySeconds
+    ) {
         if (scorched) {
             return finalQuality >= 0.35f ? 2 : 1;
         }
+        int uncapped;
         if (tier == AgeTier.GRAND_RESERVE || finalQuality >= 0.90f) {
-            return 5;
+            uncapped = 5;
+        } else if (finalQuality >= 0.75f) {
+            uncapped = 4;
+        } else if (finalQuality >= 0.55f) {
+            uncapped = 3;
+        } else if (finalQuality >= 0.35f) {
+            uncapped = 2;
+        } else {
+            uncapped = 1;
         }
-        if (finalQuality >= 0.75f) {
-            return 4;
+
+        // Drinks that require barrel aging cannot jump straight to 4★ or 5★ upon being placed in a barrel:
+        // < 50% of optimalAgingDays -> max 3★; 50%..99% -> max 4★; >= 100% (or AGED+ tier) -> up to 5★.
+        if (recipe != null && recipe.agingRequired && tier == AgeTier.FRESH) {
+            double targetHours = requiredStarMaturationHours(recipe, agingDaySeconds);
+            if (targetHours > 0.0) {
+                if (effectiveHours < targetHours * 0.5) {
+                    return Math.min(3, uncapped);
+                }
+                if (effectiveHours < targetHours) {
+                    return Math.min(4, uncapped);
+                }
+            }
         }
-        if (finalQuality >= 0.55f) {
-            return 3;
-        }
-        if (finalQuality >= 0.35f) {
-            return 2;
-        }
-        return 1;
+        return uncapped;
     }
 
     public static String formatDurationHours(double hours) {

@@ -187,6 +187,33 @@ class AgingCalculatorTest {
     }
 
     @Test
+    void agingRequiredDrinkDoesNotJumpToFiveStarsImmediatelyInBarrel() {
+        BrewRecipe lvivske = recipe("lvivske_rizdvyane"); // agingRequired = true, optimalAgingDays = 3.0 -> 60 min at 1200s/day
+        BarrelData oakBarrel = barrel("lvivske_rizdvyane", BarrelWood.OAK, 73, BarrelData.OVERWORLD_ID, 1.0f);
+
+        // Immediately (0s), 2 min, and 20 min -> must stay capped at 3★ (never jump straight to 5★!)
+        assertEquals(3, AgingCalculator.evaluate(oakBarrel, lvivske, BASE_EPOCH, cfg, 1200L).stars());
+        assertEquals(3, AgingCalculator.evaluate(oakBarrel, lvivske, BASE_EPOCH + 120L, cfg, 1200L).stars());
+        assertEquals(3, AgingCalculator.evaluate(oakBarrel, lvivske, BASE_EPOCH + 1200L, cfg, 1200L).stars());
+
+        // 35 min (>= 50% of 60 min target) -> unlocks 4★
+        assertEquals(4, AgingCalculator.evaluate(oakBarrel, lvivske, BASE_EPOCH + 35L * 60L, cfg, 1200L).stars());
+
+        // 60 min (>= 100% of 60 min target) -> unlocks 5★
+        assertEquals(5, AgingCalculator.evaluate(oakBarrel, lvivske, BASE_EPOCH + 60L * 60L, cfg, 1200L).stars());
+
+        // Nether x2.5 reaches 5★ faster (24 min real = 60 min effective)
+        BarrelData netherBarrel = barrel("lvivske_rizdvyane", BarrelWood.CRIMSON, 42, BarrelData.NETHER_ID, 1.0f);
+        assertEquals(3, AgingCalculator.evaluate(netherBarrel, lvivske, BASE_EPOCH + 5L * 60L, cfg, 1200L).stars());
+        assertEquals(5, AgingCalculator.evaluate(netherBarrel, lvivske, BASE_EPOCH + 24L * 60L, cfg, 1200L).stars());
+
+        // Non-aging drink (pale_beer) keeps 5★ immediately
+        BrewRecipe paleBeer = recipe("pale_beer");
+        BarrelData paleBarrel = barrel("pale_beer", BarrelWood.OAK, 73, BarrelData.OVERWORLD_ID, 1.0f);
+        assertEquals(5, AgingCalculator.evaluate(paleBarrel, paleBeer, BASE_EPOCH + 60L, cfg, 1200L).stars());
+    }
+
+    @Test
     void festiveWinterCompatIsSafeWithoutModLoaded() {
         FestiveWinterCompat.setTestOverride(null);
         assertFalse(FestiveWinterCompat.isFimbulvetrActive(null));
