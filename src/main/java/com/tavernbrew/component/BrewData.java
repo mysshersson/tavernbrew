@@ -8,6 +8,9 @@ import com.tavernbrew.aging.BarrelData;
 import com.tavernbrew.aging.BarrelWood;
 import net.minecraft.resources.Identifier;
 
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
@@ -247,27 +250,94 @@ public record BrewData(
     }
 
     /**
+     * Resumes active aging in the same barrel from its original start epoch without losing elapsed time.
+     */
+    public BrewData withAgingResumed(
+            long originalStartEpoch,
+            BarrelWood wood,
+            int y,
+            Identifier dim,
+            boolean bifrostInfused,
+            long preservedAgedSeconds
+    ) {
+        List<String> nextTags = tags;
+        if (bifrostInfused && !tags.contains(TAG_BIFROST_INFUSED)) {
+            java.util.ArrayList<String> copy = new java.util.ArrayList<>(tags);
+            copy.add(TAG_BIFROST_INFUSED);
+            nextTags = List.copyOf(copy);
+        }
+        long startStamp = originalStartEpoch >= 1_000_000_000L ? originalStartEpoch : 0L;
+        return new BrewData(
+                recipeId,
+                brewQuality,
+                stars,
+                originalStartEpoch,
+                preservedAgedSeconds,
+                wood != null ? wood.serializedName() : BARREL_NONE,
+                brewerName,
+                false,
+                brewerUuid,
+                startStamp,
+                y,
+                dim != null ? dim.toString() : "minecraft:overworld",
+                AgeTier.FRESH.name(),
+                brewQuality / 100.0f,
+                nextTags
+        );
+    }
+
+    /**
      * Permanently seals a drink with the evaluated AgingResult from AgingCalculator.
+     * Quantizes stored age, day stamp, and quality to display granularity so equivalent sealed bottles stack cleanly.
      */
     public BrewData withCraftAgingFinalized(BarrelData passport, AgingCalculator.AgingResult result) {
-        long totalSeconds = Math.max(0L, Math.round(result.realHours() * 3600.0));
+        long rawSeconds = Math.max(0L, Math.round(result.realHours() * 3600.0));
+        long displaySeconds = quantizeAgedSeconds(rawSeconds);
+        long dayEpoch = quantizeEpochToDay(passport.startEpochSec());
+        float quantizedQuality = Math.round(result.finalQuality() * 20.0f) / 20.0f;
         return new BrewData(
                 recipeId,
                 brewQuality,
                 result.stars(),
                 0L,
-                totalSeconds,
+                displaySeconds,
                 result.wood().serializedName(),
                 !passport.brewerName().isBlank() ? passport.brewerName() : brewerName,
                 true,
                 !BarrelData.NIL_UUID.equals(passport.brewerUuid()) ? passport.brewerUuid().toString() : brewerUuid,
-                passport.startEpochSec(),
+                dayEpoch,
                 passport.barrelY(),
                 passport.dimensionId().toString(),
                 result.tier().name(),
-                result.finalQuality(),
+                quantizedQuality,
                 result.buildTags()
         );
+    }
+
+    private static long quantizeAgedSeconds(long rawSeconds) {
+        if (rawSeconds <= 0L) {
+            return 0L;
+        }
+        if (rawSeconds < 3600L) {
+            // Minute granularity (matches "X мин.")
+            return Math.max(60L, Math.round(rawSeconds / 60.0) * 60L);
+        }
+        if (rawSeconds < 48L * 3600L) {
+            // 0.1 hour (6-minute) granularity (matches "%.1f ч.")
+            return Math.round(rawSeconds / 360.0) * 360L;
+        }
+        // 0.1 day granularity (matches "%.1f дн.")
+        return Math.round(rawSeconds / 8640.0) * 8640L;
+    }
+
+    private static long quantizeEpochToDay(long epochSec) {
+        if (epochSec < 1_000_000_000L) {
+            return epochSec;
+        }
+        return Instant.ofEpochSecond(epochSec)
+                .atZone(ZoneId.systemDefault())
+                .truncatedTo(ChronoUnit.DAYS)
+                .toEpochSecond();
     }
 
     public BarrelData toBarrelPassport(long fallbackStartEpochSec, BarrelWood fallbackWood, int fallbackY, Identifier fallbackDim) {

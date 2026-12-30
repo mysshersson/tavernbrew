@@ -162,11 +162,13 @@ public final class BrewCalculator {
             timingScore = 60.0 - 40.0 * ((elapsed - recipe.maxBrewSeconds) / span);
         }
 
-        int brewQuality = (int) Math.round(Math.clamp(timingScore * (0.4 + 0.6 * ingredientAccuracy), 0.0, 100.0));
-        if (brewQuality < 20) {
-            return new BrewData(BrewData.SLOP_ID, brewQuality, 0, 0L, 0L, BrewData.BARREL_NONE, safeBrewer, true);
+        int rawQuality = (int) Math.round(Math.clamp(timingScore * (0.4 + 0.6 * ingredientAccuracy), 0.0, 100.0));
+        if (rawQuality < 20) {
+            return new BrewData(BrewData.SLOP_ID, rawQuality, 0, 0L, 0L, BrewData.BARREL_NONE, safeBrewer, true);
         }
 
+        // Canonicalize cauldron brew quality per star tier so bottles from the same cauldron/window stack cleanly
+        int brewQuality = canonicalizeBrewQuality(rawQuality);
         int initialStars = qualityToStars(brewQuality);
         if (recipe.agingRequired) {
             // Drinks requiring barrel aging start at most 3 stars until aged.
@@ -183,6 +185,19 @@ public final class BrewCalculator {
                 safeBrewer,
                 !recipe.agingRequired
         );
+    }
+
+    public static int canonicalizeBrewQuality(int rawQuality) {
+        if (rawQuality >= 90) {
+            return 100;
+        } else if (rawQuality >= 75) {
+            return 80;
+        } else if (rawQuality >= 55) {
+            return 60;
+        } else if (rawQuality >= 35) {
+            return 40;
+        }
+        return 25;
     }
 
     /**

@@ -3,6 +3,7 @@ package com.tavernbrew.mixin;
 import com.tavernbrew.aging.BarrelAgingHelper;
 import com.tavernbrew.aging.BarrelData;
 import com.tavernbrew.aging.BarrelPassportHolder;
+import com.tavernbrew.component.BrewData;
 import net.minecraft.world.entity.ContainerUser;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.entity.ContainerOpenersCounter;
@@ -17,6 +18,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import java.util.Map;
+
 @Mixin(BarrelBlockEntity.class)
 public abstract class BarrelBlockEntityMixin implements BarrelPassportHolder {
     @Shadow
@@ -26,6 +29,9 @@ public abstract class BarrelBlockEntityMixin implements BarrelPassportHolder {
     @Unique
     private @Nullable BarrelData tavernbrew$passport;
 
+    @Unique
+    private @Nullable Map<BrewData, BarrelAgingHelper.OpenResume> tavernbrew$openResumes;
+
     @Override
     public @Nullable BarrelData tavernbrew$getPassport() {
         return this.tavernbrew$passport;
@@ -34,6 +40,18 @@ public abstract class BarrelBlockEntityMixin implements BarrelPassportHolder {
     @Override
     public void tavernbrew$setPassport(@Nullable BarrelData passport) {
         this.tavernbrew$passport = passport;
+    }
+
+    @Override
+    public void tavernbrew$setOpenResumes(@Nullable Map<BrewData, BarrelAgingHelper.OpenResume> resumes) {
+        this.tavernbrew$openResumes = resumes;
+    }
+
+    @Override
+    public @Nullable Map<BrewData, BarrelAgingHelper.OpenResume> tavernbrew$takeOpenResumes() {
+        Map<BrewData, BarrelAgingHelper.OpenResume> current = this.tavernbrew$openResumes;
+        this.tavernbrew$openResumes = null;
+        return current;
     }
 
     @Inject(method = "saveAdditional(Lnet/minecraft/world/level/storage/ValueOutput;)V", at = @At("TAIL"))
@@ -50,7 +68,9 @@ public abstract class BarrelBlockEntityMixin implements BarrelPassportHolder {
 
     @Inject(method = "startOpen(Lnet/minecraft/world/entity/ContainerUser;)V", at = @At("HEAD"))
     private void tavernbrew$onStartOpen(ContainerUser user, CallbackInfo ci) {
-        BarrelAgingHelper.onBarrelOpen((BarrelBlockEntity) (Object) this);
+        if (this.openersCounter.getOpenerCount() <= 0) {
+            BarrelAgingHelper.onBarrelOpen((BarrelBlockEntity) (Object) this);
+        }
     }
 
     @Inject(method = "stopOpen(Lnet/minecraft/world/entity/ContainerUser;)V", at = @At("TAIL"))

@@ -234,6 +234,24 @@ public final class TavernBrewGameTests {
         helper.assertTrue(passport != null && passport.woodType() == BarrelWood.DARK_OAK,
                 "Expected BarrelData passport with DARK_OAK stored on BarrelBlockEntity");
 
+        // Peek after 2 minutes WITHOUT taking the bottle out -> opening must NOT freeze or reset aging!
+        long twoMinSec = 120L;
+        long twentyMinSec = 1200L;
+        long start2MinAgo = Instant.now().getEpochSecond() - twoMinSec;
+        ((BarrelPassportHolder) barrel).tavernbrew$setPassport(new BarrelData(
+                passport.recipeId(), passport.brewerUuid(), passport.brewerName(),
+                start2MinAgo, 1.0f, BarrelWood.DARK_OAK, barrelAbs.getY(), level.dimension().identifier()
+        ));
+        barrel.startOpen(player);
+        BrewData peek2Min = barrel.getItem(0).get(BrewDataComponents.BREW_DATA);
+        helper.assertTrue(peek2Min != null && !peek2Min.isAging() && peek2Min.agedSeconds() == 120L,
+                "Peeking at 2 min should display 2 min aged, got " + (peek2Min != null ? peek2Min.agedSeconds() : -1));
+        // Close barrel with bottle STILL inside -> must resume aging from original timestamp!
+        barrel.stopOpen(player);
+        BrewData resumedData = barrel.getItem(0).get(BrewDataComponents.BREW_DATA);
+        helper.assertTrue(resumedData != null && resumedData.isAging() && resumedData.agingStartEpoch() == start2MinAgo,
+                "Closing barrel after peeking must resume aging from original start epoch");
+
         // Backdate Unix-epoch passport by 8 real days -> must reach VINTAGE with glint!
         long eightDaysSec = 8L * 24L * 3600L;
         long pastStart = Instant.now().getEpochSecond() - eightDaysSec;
@@ -242,7 +260,7 @@ public final class TavernBrewGameTests {
                 pastStart, 0.90f, BarrelWood.DARK_OAK, barrelAbs.getY(), level.dimension().identifier()
         ));
 
-        // Open barrel -> triggers BarrelBlockEntityMixin.startOpen -> finalizes VINTAGE permanently
+        // Open barrel -> triggers BarrelBlockEntityMixin.startOpen -> evaluates VINTAGE
         barrel.startOpen(player);
         ItemStack finalizedStack = barrel.getItem(0);
         BrewData agedData = finalizedStack.get(BrewDataComponents.BREW_DATA);
@@ -253,11 +271,45 @@ public final class TavernBrewGameTests {
         helper.assertTrue(agedData.stars() == 5, "Expected 5 stars for VINTAGE, got " + agedData.stars());
         helper.assertTrue(agedData.agedSeconds() >= eightDaysSec - 5, "Expected agedSeconds >= 8 days");
 
-        // Re-closing barrel with an already finalized bottle must NOT re-age or overwrite its history
+        // Take the VINTAGE bottle OUT of the barrel and close it -> permanently sealed!
+        ItemStack pulledOut = finalizedStack.copy();
+        barrel.setItem(0, ItemStack.EMPTY);
+        barrel.stopOpen(player);
+
+        // Put the already-sealed VINTAGE bottle BACK into a barrel and close -> must NEVER re-age or overwrite history!
+        barrel.startOpen(player);
+        barrel.setItem(0, pulledOut);
         barrel.stopOpen(player);
         BrewData afterReclose = barrel.getItem(0).get(BrewDataComponents.BREW_DATA);
         helper.assertTrue(afterReclose != null && !afterReclose.isAging() && afterReclose.resolvedAgeTier() == AgeTier.VINTAGE,
-                "Finalized bottle must stay permanently sealed and never re-age");
+                "Sealed bottle taken out and placed back into barrel must stay permanently sealed and never re-age");
+
+        // Verify fresh 5-star cauldron bottles drawn seconds apart stack cleanly (identical components)
+        var paleBeer = ConfigManager.getRecipe("pale_beer").orElseThrow();
+        long brewStart = 100_000L;
+        ItemStack beerA = BrewDrinkItem.createDrinkStack(
+                BrewCalculator.evaluateCauldronBrew(paleBeer, 1.0, brewStart, brewStart + 70L, "mysshersson")
+                        .withBrewerUuid(player.getUUID()));
+        ItemStack beerB = BrewDrinkItem.createDrinkStack(
+                BrewCalculator.evaluateCauldronBrew(paleBeer, 1.0, brewStart, brewStart + 79L, "mysshersson")
+                        .withBrewerUuid(player.getUUID()));
+        helper.assertTrue(ItemStack.isSameItemSameComponents(beerA, beerB),
+                "5-star Pale Beer bottles brewed seconds apart in OPTIMAL window must stack cleanly");
+
+        // Verify two sealed bottles aged ~20 min on the same day stack cleanly
+        long baseDayStart = Instant.now().getEpochSecond() - twentyMinSec;
+        BarrelData passA = new BarrelData(BarrelData.toRecipeIdentifier("lvivske_rizdvyane"), player.getUUID(), "mysshersson",
+                baseDayStart, 1.0f, BarrelWood.OAK, 73, level.dimension().identifier());
+        BarrelData passB = new BarrelData(BarrelData.toRecipeIdentifier("lvivske_rizdvyane"), player.getUUID(), "mysshersson",
+                baseDayStart - 12L, 1.0f, BarrelWood.OAK, 73, level.dimension().identifier());
+        var lvivRecipe = ConfigManager.getRecipe("lvivske_rizdvyane").orElseThrow();
+        long evalNow = Instant.now().getEpochSecond();
+        ItemStack sealedA = BrewDrinkItem.createSimulatedDrinkStack(passA,
+                com.tavernbrew.aging.AgingCalculator.evaluate(passA, lvivRecipe, evalNow));
+        ItemStack sealedB = BrewDrinkItem.createSimulatedDrinkStack(passB,
+                com.tavernbrew.aging.AgingCalculator.evaluate(passB, lvivRecipe, evalNow));
+        helper.assertTrue(ItemStack.isSameItemSameComponents(sealedA, sealedB),
+                "Equivalent sealed bottles aged on the same day to the same minute must stack cleanly");
 
         // Also test BLANK Spruce Wall Sign auto-detection + legacy world-clock backward compatibility with Lvivske Rizdvyane
         BlockPos spruceBarrelRel = new BlockPos(1, 2, 3);

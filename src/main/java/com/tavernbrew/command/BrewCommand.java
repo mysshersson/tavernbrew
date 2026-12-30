@@ -164,10 +164,13 @@ public final class BrewCommand {
                 stars,
                 0L,
                 agedSeconds,
-                recipe.preferredBarrel,
+                recipe.agingRequired ? recipe.preferredBarrel : BrewData.BARREL_NONE,
                 source.getTextName(),
                 true
         );
+        if (source.getEntity() instanceof ServerPlayer giver) {
+            data = data.withBrewerUuid(giver.getUUID());
+        }
 
         ItemStack stack = BrewDrinkItem.createDrinkStack(data);
         Component drinkName = stack.getHoverName().copy();

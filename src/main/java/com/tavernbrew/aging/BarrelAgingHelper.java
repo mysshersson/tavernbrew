@@ -34,20 +34,36 @@ import net.minecraft.world.phys.BlockHitResult;
 import org.jetbrains.annotations.Nullable;
 
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 
 /**
  * Strictly zero-tick lazy barrel aging controller:
  * - Persists an immutable BarrelData passport in BarrelBlockEntity NBT on barrel close.
  * - Inspects current aging status lazily on Shift + Right-Click with an empty hand (no GUI open).
- * - Evaluates and permanently seals bottled drinks via AgingCalculator on barrel open.
+ * - Evaluates live aging on barrel open (sealing any bottle taken out into inventory), while
+ *   seamlessly resuming aging from the original start timestamp for bottles left inside the same barrel.
  * - Resets interrupted aging if a barrel is broken so drinks never age in inventory.
  */
 public final class BarrelAgingHelper {
     private static final long UNIX_EPOCH_CUTOFF = 1_000_000_000L;
     private static final long WORLD_CLOCK_OFFSET = 100_000L;
+
+    /**
+     * Transient open-session metadata remembering the exact original aging start of drinks
+     * that were actively aging in this barrel when opened, so peeking or adding more bottles
+     * never freezes or resets their maturation timer.
+     */
+    public record OpenResume(
+            long originalStartEpoch,
+            @Nullable BarrelData passport,
+            boolean legacyWorldClock,
+            long legacyBaseAgedSeconds
+    ) {
+    }
 
     private BarrelAgingHelper() {
     }
@@ -202,9 +218,12 @@ public final class BarrelAgingHelper {
 
     public static void onBarrelBroken(BarrelBlockEntity barrel) {
         boolean changed = false;
-        if (barrel instanceof BarrelPassportHolder holder && holder.tavernbrew$getPassport() != null) {
-            holder.tavernbrew$setPassport(null);
-            changed = true;
+        if (barrel instanceof BarrelPassportHolder holder) {
+            holder.tavernbrew$takeOpenResumes();
+            if (holder.tavernbrew$getPassport() != null) {
+                holder.tavernbrew$setPassport(null);
+                changed = true;
+            }
         }
         for (int slot = 0; slot < barrel.getContainerSize(); slot++) {
             ItemStack stack = barrel.getItem(slot);
@@ -231,6 +250,28 @@ public final class BarrelAgingHelper {
 
         BarrelPassportHolder holder = (barrel instanceof BarrelPassportHolder h) ? h : null;
         BarrelData barrelPassport = holder != null ? holder.tavernbrew$getPassport() : null;
+        if (holder != null) {
+            holder.tavernbrew$setOpenResumes(null);
+        }
+
+        // Check whether any aging slot explicitly matches the stored barrelPassport timestamp
+        // (distinguishes multi-batch barrels from externally backdated single-batch passports)
+        int size = barrel.getContainerSize();
+        boolean anyExactPassportMatch = false;
+        if (barrelPassport != null && barrelPassport.startEpochSec() > 0L) {
+            for (int slot = 0; slot < size; slot++) {
+                ItemStack stack = barrel.getItem(slot);
+                if (!stack.isEmpty() && stack.is(BrewItems.BREW_DRINK)) {
+                    BrewData data = stack.get(BrewDataComponents.BREW_DATA);
+                    if (data != null && data.isAging()
+                            && data.agingStartEpoch() == barrelPassport.startEpochSec()
+                            && barrelPassport.recipeKey().equals(data.recipeId())) {
+                        anyExactPassportMatch = true;
+                        break;
+                    }
+                }
+            }
+        }
 
         // Lazily compute sign wood detection & Fimbulvetr state ONLY if an actively aging drink is present
         long nowWorldSec = -1L;
@@ -241,8 +282,8 @@ public final class BarrelAgingHelper {
         Identifier dimId = null;
         int barrelY = 0;
         boolean changed = false;
+        Map<BrewData, OpenResume> openResumes = null;
 
-        int size = barrel.getContainerSize();
         for (int slot = 0; slot < size; slot++) {
             ItemStack stack = barrel.getItem(slot);
             if (stack.isEmpty() || !stack.is(BrewItems.BREW_DRINK)) {
@@ -269,6 +310,7 @@ public final class BarrelAgingHelper {
             }
 
             BrewData updated;
+            OpenResume resume;
             if (data.agingStartEpoch() < UNIX_EPOCH_CUTOFF) {
                 // Backward compatibility: legacy bottles stamped with world-clock seconds (< 1e9)
                 String barrelWoodName = !BrewData.BARREL_NONE.equals(data.barrelType())
@@ -281,11 +323,14 @@ public final class BarrelAgingHelper {
                         daySeconds,
                         barrelWoodName
                 );
+                resume = new OpenResume(data.agingStartEpoch(), null, true, data.agedSeconds());
             } else {
                 // Zero-tick Unix timestamp craft aging via AgingCalculator
-                BarrelData effectivePassport = (barrelPassport != null
+                boolean useStoredPassport = barrelPassport != null
                         && barrelPassport.recipeKey().equals(data.recipeId())
-                        && barrelPassport.startEpochSec() > 0L)
+                        && barrelPassport.startEpochSec() > 0L
+                        && (!anyExactPassportMatch || data.agingStartEpoch() == barrelPassport.startEpochSec());
+                BarrelData effectivePassport = useStoredPassport
                         ? barrelPassport
                         : data.toBarrelPassport(data.agingStartEpoch(), detectedWood, barrelY, dimId);
                 if (Boolean.TRUE.equals(fimbulvetrNow) || data.isBifrostInfused()) {
@@ -293,16 +338,26 @@ public final class BarrelAgingHelper {
                 }
                 AgingCalculator.AgingResult result = AgingCalculator.evaluate(effectivePassport, recipe, nowUnixSec);
                 updated = data.withCraftAgingFinalized(effectivePassport, result);
+                resume = new OpenResume(effectivePassport.startEpochSec(), effectivePassport, false, 0L);
             }
 
             stack.set(BrewDataComponents.BREW_DATA, updated);
             BrewDrinkItem.refreshPresentation(stack);
+            if (openResumes == null) {
+                openResumes = new HashMap<>(4);
+            }
+            openResumes.putIfAbsent(updated, resume);
             changed = true;
         }
 
-        if (holder != null && barrelPassport != null) {
-            holder.tavernbrew$setPassport(null);
-            changed = true;
+        if (holder != null) {
+            if (openResumes != null) {
+                holder.tavernbrew$setOpenResumes(openResumes);
+            }
+            if (barrelPassport != null) {
+                holder.tavernbrew$setPassport(null);
+                changed = true;
+            }
         }
 
         if (changed) {
@@ -316,7 +371,10 @@ public final class BarrelAgingHelper {
             return;
         }
 
-        // Lazily detect wood sign & Fimbulvetr ONLY when an eligible drink needs aging started
+        BarrelPassportHolder holder = (barrel instanceof BarrelPassportHolder h) ? h : null;
+        Map<BrewData, OpenResume> openResumes = holder != null ? holder.tavernbrew$takeOpenResumes() : null;
+
+        // Lazily detect wood sign & Fimbulvetr ONLY when an eligible drink needs aging started/resumed
         long nowUnixSec = -1L;
         Boolean fimbulvetrNow = null;
         BarrelWood wood = null;
@@ -324,7 +382,7 @@ public final class BarrelAgingHelper {
         int barrelY = 0;
         boolean changed = false;
         boolean hasAnyAging = false;
-        BarrelData firstPassport = null;
+        BarrelData earliestPassport = null;
 
         int size = barrel.getContainerSize();
         for (int slot = 0; slot < size; slot++) {
@@ -340,11 +398,64 @@ public final class BarrelAgingHelper {
                 hasAnyAging = true;
                 continue;
             }
-            // Sealed bottles with existing barrel history are permanently fixed and never re-age.
+
+            // Case 1: Bottle was actively aging in THIS barrel when opened and was left inside -> resume from original start!
+            OpenResume resume = openResumes != null ? openResumes.get(data) : null;
+            if (resume != null) {
+                if (wood == null) {
+                    nowUnixSec = Instant.now().getEpochSecond();
+                    fimbulvetrNow = level instanceof ServerLevel sl && FestiveWinterCompat.isFimbulvetrActive(sl);
+                    wood = detectBarrelWood(level, barrel.getBlockPos());
+                    dimId = level.dimension().identifier();
+                    barrelY = barrel.getBlockPos().getY();
+                }
+
+                BrewData resumed;
+                if (resume.legacyWorldClock()) {
+                    resumed = data.withAgingResumed(
+                            resume.originalStartEpoch(),
+                            data.resolvedWood(),
+                            barrelY,
+                            dimId,
+                            Boolean.TRUE.equals(fimbulvetrNow) || data.isBifrostInfused(),
+                            resume.legacyBaseAgedSeconds()
+                    );
+                } else {
+                    BarrelData orig = resume.passport();
+                    BarrelWood origWood = orig != null ? orig.woodType() : wood;
+                    int origY = orig != null ? orig.barrelY() : barrelY;
+                    Identifier origDim = orig != null ? orig.dimensionId() : dimId;
+                    boolean bifrost = Boolean.TRUE.equals(fimbulvetrNow)
+                            || (orig != null && orig.bifrostInfused())
+                            || data.isBifrostInfused();
+                    resumed = data.withAgingResumed(
+                            resume.originalStartEpoch(),
+                            origWood,
+                            origY,
+                            origDim,
+                            bifrost,
+                            0L
+                    );
+                    BarrelData candidatePassport = orig != null
+                            ? orig.withBifrostInfused(bifrost)
+                            : resumed.toBarrelPassport(resume.originalStartEpoch(), origWood, origY, origDim, bifrost);
+                    if (earliestPassport == null || candidatePassport.startEpochSec() < earliestPassport.startEpochSec()) {
+                        earliestPassport = candidatePassport;
+                    }
+                }
+                stack.set(BrewDataComponents.BREW_DATA, resumed);
+                BrewDrinkItem.refreshPresentation(stack);
+                hasAnyAging = true;
+                changed = true;
+                continue;
+            }
+
+            // Case 2: Sealed bottles with existing barrel history that were taken out previously stay fixed forever.
             if (data.finalized() && data.hasBarrelHistory()) {
                 continue;
             }
 
+            // Case 3: Fresh / unaged bottle placed into the barrel -> start aging now.
             if (wood == null) {
                 nowUnixSec = Instant.now().getEpochSecond();
                 fimbulvetrNow = level instanceof ServerLevel sl && FestiveWinterCompat.isFimbulvetrActive(sl);
@@ -358,15 +469,16 @@ public final class BarrelAgingHelper {
             stack.set(BrewDataComponents.BREW_DATA, aging);
             BrewDrinkItem.refreshPresentation(stack);
             hasAnyAging = true;
-            if (firstPassport == null) {
-                firstPassport = aging.toBarrelPassport(nowUnixSec, wood, barrelY, dimId, bifrost);
+            BarrelData candidatePassport = aging.toBarrelPassport(nowUnixSec, wood, barrelY, dimId, bifrost);
+            if (earliestPassport == null || candidatePassport.startEpochSec() < earliestPassport.startEpochSec()) {
+                earliestPassport = candidatePassport;
             }
             changed = true;
         }
 
-        if (barrel instanceof BarrelPassportHolder holder) {
-            if (firstPassport != null) {
-                holder.tavernbrew$setPassport(firstPassport);
+        if (holder != null) {
+            if (earliestPassport != null) {
+                holder.tavernbrew$setPassport(earliestPassport);
                 changed = true;
             } else if (!hasAnyAging && holder.tavernbrew$getPassport() != null) {
                 holder.tavernbrew$setPassport(null);
