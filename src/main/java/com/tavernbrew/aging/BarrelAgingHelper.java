@@ -463,12 +463,14 @@ public final class BarrelAgingHelper {
                 continue;
             }
 
-            // Case 2: Sealed bottles with existing barrel history that were taken out previously stay fixed forever.
-            if (data.finalized() && data.hasBarrelHistory()) {
+            // Case 2: Matured (AGED / VINTAGE / GRAND_RESERVE) or SCORCHED bottles taken out previously stay fixed forever.
+            // FRESH (< 24h, non-scorched) bottles that were moved between barrels or stuck from an older version resume aging!
+            if (data.finalized() && data.hasBarrelHistory()
+                    && (data.resolvedAgeTier() != AgeTier.FRESH || data.isScorched())) {
                 continue;
             }
 
-            // Case 3: Fresh / unaged bottle placed into the barrel -> start aging now.
+            // Case 3: Fresh / unaged (or unfinished FRESH < 24h) bottle placed into the barrel -> start/continue aging.
             if (wood == null) {
                 nowUnixSec = Instant.now().getEpochSecond();
                 fimbulvetrNow = level instanceof ServerLevel sl && FestiveWinterCompat.isFimbulvetrActive(sl);
@@ -478,11 +480,15 @@ public final class BarrelAgingHelper {
             }
 
             boolean bifrost = Boolean.TRUE.equals(fimbulvetrNow) || data.isBifrostInfused();
-            BrewData aging = data.withAgingStarted(nowUnixSec, wood, barrelY, dimId, bifrost);
+            long priorSeconds = (data.hasBarrelHistory() && data.agedSeconds() > 0L) ? data.agedSeconds() : 0L;
+            long effectiveStart = Math.max(UNIX_EPOCH_CUTOFF, nowUnixSec - priorSeconds);
+            BrewData aging = priorSeconds > 0L
+                    ? data.withAgingResumed(effectiveStart, wood, barrelY, dimId, bifrost, 0L)
+                    : data.withAgingStarted(nowUnixSec, wood, barrelY, dimId, bifrost);
             stack.set(BrewDataComponents.BREW_DATA, aging);
             BrewDrinkItem.refreshPresentation(stack);
             hasAnyAging = true;
-            BarrelData candidatePassport = aging.toBarrelPassport(nowUnixSec, wood, barrelY, dimId, bifrost);
+            BarrelData candidatePassport = aging.toBarrelPassport(effectiveStart, wood, barrelY, dimId, bifrost);
             if (earliestPassport == null || candidatePassport.startEpochSec() < earliestPassport.startEpochSec()) {
                 earliestPassport = candidatePassport;
             }

@@ -79,4 +79,11 @@ public abstract class BarrelBlockEntityMixin implements BarrelPassportHolder {
             BarrelAgingHelper.onBarrelClose((BarrelBlockEntity) (Object) this);
         }
     }
+
+    @Inject(method = "recheckOpen()V", at = @At("TAIL"))
+    private void tavernbrew$onRecheckOpen(CallbackInfo ci) {
+        if (this.openersCounter.getOpenerCount() <= 0 && this.tavernbrew$openResumes != null) {
+            BarrelAgingHelper.onBarrelClose((BarrelBlockEntity) (Object) this);
+        }
+    }
 }

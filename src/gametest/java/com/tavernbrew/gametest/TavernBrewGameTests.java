@@ -284,7 +284,34 @@ public final class TavernBrewGameTests {
         barrel.stopOpen(player);
         BrewData afterReclose = barrel.getItem(0).get(BrewDataComponents.BREW_DATA);
         helper.assertTrue(afterReclose != null && !afterReclose.isAging() && afterReclose.resolvedAgeTier() == AgeTier.VINTAGE,
-                "Sealed bottle taken out and placed back into barrel must stay permanently sealed and never re-age");
+                "Sealed VINTAGE bottle taken out and placed back into barrel must stay permanently sealed and never re-age");
+
+        // Verify a FRESH bottle frozen at 2 min from an older version (or moved to another barrel) DOES resume aging!
+        long frozenStamp = Instant.now().getEpochSecond() - 600L;
+        BrewData frozenFresh = new BrewData(
+                "lvivske_rizdvyane", 100, 5, 0L, 120L, "oak", "mysshersson", true,
+                player.getUUID().toString(), frozenStamp, 73, "minecraft:overworld", AgeTier.FRESH.name(), 1.0f, List.of()
+        );
+        barrel.startOpen(player);
+        barrel.setItem(0, BrewDrinkItem.createDrinkStack(frozenFresh));
+        barrel.stopOpen(player);
+        BrewData resumedFresh = barrel.getItem(0).get(BrewDataComponents.BREW_DATA);
+        helper.assertTrue(resumedFresh != null && resumedFresh.isAging(),
+                "FRESH 2-min bottle placed into a barrel must resume aging instead of staying stuck");
+        // Simulate 20 more minutes passing -> total 22 min (1320s)
+        BarrelData resumedPass = ((BarrelPassportHolder) barrel).tavernbrew$getPassport();
+        helper.assertTrue(resumedPass != null, "Expected passport after resuming FRESH bottle");
+        ((BarrelPassportHolder) barrel).tavernbrew$setPassport(new BarrelData(
+                resumedPass.recipeId(), resumedPass.brewerUuid(), resumedPass.brewerName(),
+                resumedPass.startEpochSec() - 1200L, resumedPass.baseQuality(),
+                resumedPass.woodType(), resumedPass.barrelY(), resumedPass.dimensionId()
+        ));
+        barrel.startOpen(player);
+        BrewData after22Min = barrel.getItem(0).get(BrewDataComponents.BREW_DATA);
+        helper.assertTrue(after22Min != null && after22Min.agedSeconds() >= 1300L,
+                "Expected resumed FRESH bottle to advance from 2 min to ~22 min, got " + (after22Min != null ? after22Min.agedSeconds() : -1));
+        barrel.setItem(0, ItemStack.EMPTY);
+        barrel.stopOpen(player);
 
         // Verify fresh 5-star cauldron bottles drawn seconds apart stack cleanly (identical components)
         var paleBeer = ConfigManager.getRecipe("pale_beer").orElseThrow();
