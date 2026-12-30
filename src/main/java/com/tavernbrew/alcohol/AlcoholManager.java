@@ -202,12 +202,14 @@ public final class AlcoholManager {
                     .withStyle(style -> style.withBold(true).withColor(TextColor.fromRgb(0xFF4D4D))));
             player.sendSystemMessage(Component.literal("⚠ Тебя жёстко мутит после 2-й банки REVO! Третья банка убьёт тебя мгновенно. (Молоко снимет эффект)")
                     .withStyle(style -> style.withColor(TextColor.fromRgb(0xFF6B6B))));
+            TripEffectService.applyRevoSecondBottleTrip(player);
             return 2;
         }
 
         // Stage 3: Instant death!
         state.resetAll();
         ONLINE_STATES.remove(player.getUUID());
+        TripEffectService.resetTrip(player, false);
 
         level.playSound(null, player.blockPosition(), SoundEvents.LIGHTNING_BOLT_THUNDER,
                 SoundSource.PLAYERS, 0.9f, 1.2f);

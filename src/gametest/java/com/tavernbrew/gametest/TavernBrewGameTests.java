@@ -466,7 +466,7 @@ public final class TavernBrewGameTests {
 
         BrewData revoData = new BrewData("revo", 100, 5, 0L, 0L, "any", "Bartender", true);
 
-        // 1st bottle: energetic buffs, alive, no nausea, counter == 1
+        // 1st bottle: energetic buffs, alive, no nausea, no trip, counter == 1
         BrewItems.BREW_DRINK.finishUsingItem(BrewDrinkItem.createDrinkStack(revoData), level, player);
         helper.assertTrue(player.isAlive() && !player.isDeadOrDying(), "Player must survive 1st REVO");
         helper.assertTrue(player.hasEffect(MobEffects.SPEED), "1st REVO must apply Speed");
@@ -474,9 +474,10 @@ public final class TavernBrewGameTests {
         helper.assertTrue(player.hasEffect(MobEffects.JUMP_BOOST), "1st REVO must apply Jump Boost");
         helper.assertTrue(player.hasEffect(MobEffects.STRENGTH), "1st REVO must apply Strength");
         helper.assertTrue(!player.hasEffect(MobEffects.NAUSEA), "1st REVO must NOT apply Nausea");
+        helper.assertTrue(!TripEffectService.hasActiveTrip(player.getUUID()), "1st REVO must NOT trigger trip");
         helper.assertTrue(AlcoholManager.getStateSnapshot(player.getUUID()).getRevoCount() == 1, "Expected revoCount == 1 after 1st bottle");
 
-        // 2nd bottle: brutal nausea + debuffs, energy buffs stripped, alive, counter == 2
+        // 2nd bottle: brutal nausea + debuffs + TINY_PLANET trip, energy buffs stripped, alive, counter == 2
         BrewItems.BREW_DRINK.finishUsingItem(BrewDrinkItem.createDrinkStack(revoData), level, player);
         helper.assertTrue(player.isAlive() && !player.isDeadOrDying(), "Player must survive 2nd REVO");
         helper.assertTrue(!player.hasEffect(MobEffects.SPEED), "2nd REVO must strip Speed buff");
@@ -486,12 +487,16 @@ public final class TavernBrewGameTests {
                 "2nd REVO must inflict brutal Nausea II (>= 40s)");
         helper.assertTrue(player.hasEffect(MobEffects.SLOWNESS), "2nd REVO must inflict Slowness");
         helper.assertTrue(player.hasEffect(MobEffects.HUNGER), "2nd REVO must inflict Hunger");
+        helper.assertTrue("TINY_PLANET".equals(TripEffectService.getActiveTripMode(player.getUUID())),
+                "2nd REVO must trigger TINY_PLANET trip effect");
         helper.assertTrue(AlcoholManager.getStateSnapshot(player.getUUID()).getRevoCount() == 2, "Expected revoCount == 2 after 2nd bottle");
 
-        // 3rd bottle: instant death + counter reset to 0
+        // 3rd bottle: instant death + counter reset to 0 + trip reset
         BrewItems.BREW_DRINK.finishUsingItem(BrewDrinkItem.createDrinkStack(revoData), level, player);
         helper.assertTrue(player.isDeadOrDying() || !player.isAlive(),
                 "3rd REVO must INSTANTLY KILL the player (health=" + player.getHealth() + ")");
+        helper.assertTrue(!TripEffectService.hasActiveTrip(player.getUUID()),
+                "3rd REVO death must reset active trip");
         helper.assertTrue(AlcoholManager.getStateSnapshot(player.getUUID()).getRevoCount() == 0,
                 "Expected revoCount to reset to 0 after 3rd REVO death");
 
@@ -617,6 +622,19 @@ public final class TavernBrewGameTests {
         helper.assertTrue(TripEffectService.hasActiveTrip(player.getUUID()), "Expected /brewdebug trip astral to activate trip");
         server.getCommands().performPrefixedCommand(opSource, "/brewdebug trip off");
         helper.assertTrue(!TripEffectService.hasActiveTrip(player.getUUID()), "Expected /brewdebug trip off to reset trip");
+
+        // 4. Drinking a single Jagermeister or Whiskey immediately triggers TINY_PLANET trip!
+        BrewData jagerData = new BrewData("jagermeister", 100, 5, 0L, 0L, "dark_oak", "Bartender", true);
+        BrewItems.BREW_DRINK.finishUsingItem(BrewDrinkItem.createDrinkStack(jagerData), level, player);
+        helper.assertTrue("TINY_PLANET".equals(TripEffectService.getActiveTripMode(player.getUUID())),
+                "Jagermeister must immediately trigger TINY_PLANET trip, got " + TripEffectService.getActiveTripMode(player.getUUID()));
+        TripEffectService.resetTrip(player, false);
+
+        BrewData whiskeyData = new BrewData("whiskey", 100, 5, 0L, 0L, "oak", "Bartender", true);
+        BrewItems.BREW_DRINK.finishUsingItem(BrewDrinkItem.createDrinkStack(whiskeyData), level, player);
+        helper.assertTrue("TINY_PLANET".equals(TripEffectService.getActiveTripMode(player.getUUID())),
+                "Whiskey (36% strong spirit) must immediately trigger TINY_PLANET trip");
+        TripEffectService.resetTrip(player, false);
 
         helper.succeed();
     }

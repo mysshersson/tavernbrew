@@ -202,25 +202,25 @@ public final class BrewDebugCommand {
         }
 
         float rollSpeed = switch (mode) {
-            case TripEffectPayload.MODE_SWAY -> 0.85f;
+            case TripEffectPayload.MODE_SWAY -> 1.20f;
             case TripEffectPayload.MODE_TINY_PLANET -> 0.35f;
             case TripEffectPayload.MODE_ASTRAL_PLANET -> 0.45f;
             default -> 0.5f;
         };
-        int fadeTicks = TripEffectPayload.MODE_ASTRAL_PLANET.equals(mode) ? 50 : 40;
-        float maxAltitude = TripEffectPayload.MODE_ASTRAL_PLANET.equals(mode) ? 160.0f : 0.0f;
+        int fadeTicks = TripEffectPayload.MODE_ASTRAL_PLANET.equals(mode) ? 40 : 30;
         int durationTicks = Math.max(20, seconds * 20);
 
         boolean sentToMouseVs = TripEffectService.sendTrip(
-                player, mode, intensity, rollSpeed, durationTicks, fadeTicks, maxAltitude
+                player, mode, intensity, rollSpeed, durationTicks, fadeTicks
         );
 
+        String wireMode = TripEffectPayload.toClientWireMode(mode);
         String transport = sentToMouseVs
-                ? "отправлен пакет brewing:trip_effect (mousevs)"
+                ? "отправлен пакет brewing:trip_effect [" + wireMode + "] (mousevs)"
                 : "ванильный фоллбэк (клиент без mousevs)";
         source.sendSuccess(() -> Component.literal(String.format(
-                        "✦ Trip [%s] intensity=%.2f, %d сек., alt=%.0f — %s",
-                        mode, intensity, seconds, maxAltitude, transport))
+                        "✦ Trip [%s] intensity=%.2f, %d сек. — %s",
+                        mode, intensity, seconds, transport))
                 .withStyle(style -> style.withColor(TextColor.fromRgb(0xC77DFF))), false);
         return 1;
     }

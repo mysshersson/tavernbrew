@@ -155,14 +155,13 @@ class AgingCalculatorTest {
     }
 
     @Test
-    void tripEffectPayloadRoundTripsExactSixFieldsInStrictOrder() {
+    void tripEffectPayloadRoundTripsExactFiveFieldsMatchingMouseVsWireFormat() {
         TripEffectPayload original = new TripEffectPayload(
-                TripEffectPayload.MODE_ASTRAL_PLANET,
-                1.0f,
+                TripEffectPayload.MODE_TINY_PLANET,
+                0.95f,
                 0.45f,
                 400,
-                50,
-                160.0f
+                35
         );
         var buf = Unpooled.buffer();
         TripEffectPayload.CODEC.encode(buf, original);
@@ -170,5 +169,8 @@ class AgingCalculatorTest {
         assertEquals(0, buf.readableBytes(), "Codec must consume every byte");
         assertEquals(original, decoded);
         assertEquals("brewing:trip_effect", TripEffectPayload.ID.id().toString());
+        assertEquals("TINY_PLANET", TripEffectPayload.toClientWireMode(TripEffectPayload.MODE_ASTRAL_PLANET));
+        assertEquals("SWAY", TripEffectPayload.toClientWireMode(TripEffectPayload.MODE_SWAY));
+        assertEquals("NONE", TripEffectPayload.toClientWireMode(TripEffectPayload.MODE_NONE));
     }
 }
