@@ -18,6 +18,55 @@ public final class BrewCalculator {
     }
 
     /**
+     * Visual brewing phases mapped 1:1 to evaluateCauldronBrew timing windows so players can catch
+     * the exact 5-star window purely from cauldron particles and transition cues.
+     */
+    public enum BrewPhase {
+        NO_RECIPE,
+        HEATING,
+        SIMMERING,
+        OPTIMAL,
+        PASSING,
+        OVERBREWING,
+        BURNT
+    }
+
+    /**
+     * Computes the current visual brewing phase from recipe timings and elapsed seconds.
+     * OPTIMAL matches timingScore >= 90.0 (the 5-star sweet spot for exact ingredients).
+     */
+    public static BrewPhase evaluateBrewPhase(BrewRecipe recipe, long startEpochSeconds, long nowEpochSeconds) {
+        if (recipe == null) {
+            return BrewPhase.NO_RECIPE;
+        }
+        long elapsed = Math.max(0L, nowEpochSeconds - startEpochSeconds);
+        double maxHardCutoff = recipe.maxBrewSeconds * 1.5;
+
+        if (elapsed > maxHardCutoff) {
+            return BrewPhase.BURNT;
+        }
+        if (elapsed > recipe.maxBrewSeconds) {
+            return BrewPhase.OVERBREWING;
+        }
+        if (elapsed < recipe.minBrewSeconds) {
+            return BrewPhase.HEATING;
+        }
+
+        double optimalStart = recipe.minBrewSeconds
+                + 0.75 * Math.max(0.0, recipe.optimalBrewSeconds - recipe.minBrewSeconds);
+        double optimalEnd = recipe.optimalBrewSeconds
+                + 0.25 * Math.max(0.0, recipe.maxBrewSeconds - recipe.optimalBrewSeconds);
+
+        if (elapsed < optimalStart) {
+            return BrewPhase.SIMMERING;
+        }
+        if (elapsed <= optimalEnd) {
+            return BrewPhase.OPTIMAL;
+        }
+        return BrewPhase.PASSING;
+    }
+
+    /**
      * Finds the closest recipe matching the cauldron's ingredients.
      * Returns empty if no recipe achieves at least 60% ingredient similarity.
      */

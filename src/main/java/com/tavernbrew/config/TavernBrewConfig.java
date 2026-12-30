@@ -27,6 +27,11 @@ public final class TavernBrewConfig {
     public double msptGuardThreshold = 35.0;
 
     /**
+     * Emit phased timing particles above active brewing cauldrons (once per second, only when players are nearby).
+     */
+    public boolean enableCauldronParticles = true;
+
+    /**
      * BAC decay applied every 120 ticks (6 seconds).
      */
     public double bacDecayPerInterval = 1.5;

@@ -6,14 +6,20 @@ import com.tavernbrew.config.BrewRecipe;
 import com.tavernbrew.config.ConfigManager;
 import com.tavernbrew.config.TavernBrewConfig;
 import com.tavernbrew.item.BrewDrinkItem;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.particles.ColorParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -29,12 +35,21 @@ import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.LayeredCauldronBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
+import org.jetbrains.annotations.Nullable;
 
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
 
 public final class CauldronBrewHandler {
+    private static final int PARTICLE_TICK_INTERVAL = 20; // 1 second
+    private static final double PARTICLE_VIEW_RANGE_SQ = 32.0 * 32.0;
+
+    private static final Map<String, BrewCalculator.BrewPhase> LAST_PHASES = new HashMap<>();
+    private static int particleTickCounter = 0;
+
     private CauldronBrewHandler() {
     }
 
@@ -43,9 +58,16 @@ public final class CauldronBrewHandler {
         PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) -> {
             if (world instanceof ServerLevel serverLevel) {
                 if (state.is(Blocks.WATER_CAULDRON) || state.is(Blocks.CAULDRON)) {
-                    CauldronBrewState.get(serverLevel.getServer()).removeSession(serverLevel, pos);
+                    String key = CauldronBrewState.posKey(serverLevel, pos);
+                    CauldronBrewState.get(serverLevel.getServer()).removeSessionByKey(key);
+                    LAST_PHASES.remove(key);
                 }
             }
+        });
+        ServerTickEvents.END_SERVER_TICK.register(CauldronBrewHandler::onServerTick);
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            particleTickCounter = 0;
+            LAST_PHASES.clear();
         });
     }
 
@@ -113,6 +135,7 @@ public final class CauldronBrewHandler {
         }
 
         brewState.putSession(serverLevel, pos, updated);
+        LAST_PHASES.remove(CauldronBrewState.posKey(serverLevel, pos));
 
         // Consume 1 ingredient (returning empty container for honey bottle / milk bucket)
         Component ingredientName = held.getHoverName().copy();
@@ -184,6 +207,12 @@ public final class CauldronBrewHandler {
         }
 
         level.playSound(null, pos, SoundEvents.BOTTLE_FILL, SoundSource.BLOCKS, 1.0f, 1.0f);
+        if (matchOpt.isPresent()
+                && BrewCalculator.evaluateBrewPhase(matchOpt.get().recipe(), session.startTimeEpoch(), nowSec) == BrewCalculator.BrewPhase.OPTIMAL) {
+            level.sendParticles(ParticleTypes.HAPPY_VILLAGER,
+                    pos.getX() + 0.5, pos.getY() + 1.0, pos.getZ() + 0.5,
+                    6, 0.25, 0.15, 0.25, 0.02);
+        }
         player.sendOverlayMessage(Component.translatable("tavernbrew.cauldron.bottled", drinkName)
                 .withStyle(ChatFormatting.GREEN));
 
@@ -192,12 +221,182 @@ public final class CauldronBrewHandler {
 
         BlockState newState = level.getBlockState(pos);
         if (afterTake.remainingBottles() <= 0 || !newState.is(Blocks.WATER_CAULDRON)) {
-            brewState.removeSession(level, pos);
+            String key = CauldronBrewState.posKey(level, pos);
+            brewState.removeSessionByKey(key);
+            LAST_PHASES.remove(key);
         } else {
             brewState.putSession(level, pos, afterTake);
         }
 
         return InteractionResult.SUCCESS;
+    }
+
+    /**
+     * Lightweight 1 Hz visual emitter for active cauldron brew sessions.
+     * Uses no BlockEntityTicker and no world scanning: iterates only active entries in CauldronBrewState,
+     * skips unloaded chunks, skips cauldrons without nearby players, and respects the MSPT guard.
+     */
+    private static void onServerTick(MinecraftServer server) {
+        particleTickCounter++;
+        if (particleTickCounter < PARTICLE_TICK_INTERVAL) {
+            return;
+        }
+        particleTickCounter = 0;
+
+        TavernBrewConfig config = ConfigManager.getConfig();
+        if (!config.enableCauldronParticles) {
+            return;
+        }
+
+        CauldronBrewState brewState = CauldronBrewState.get(server);
+        if (brewState.activeCount() == 0) {
+            if (!LAST_PHASES.isEmpty()) {
+                LAST_PHASES.clear();
+            }
+            return;
+        }
+
+        if (server.getCurrentSmoothedTickTime() > config.msptGuardThreshold) {
+            return;
+        }
+
+        long nowWorldSec = BarrelAgingHelper.currentWorldSeconds(server.overworld());
+        long nowUnixSec = Instant.now().getEpochSecond();
+        Map<String, BrewSession> snapshot = brewState.snapshotSessions();
+
+        // Evict stale phase entries for sessions no longer present
+        LAST_PHASES.keySet().retainAll(snapshot.keySet());
+
+        for (Map.Entry<String, BrewSession> entry : snapshot.entrySet()) {
+            String key = entry.getKey();
+            BrewSession session = entry.getValue();
+            BlockPos pos = CauldronBrewState.parseBlockPos(key);
+            if (pos == null) {
+                continue;
+            }
+            ServerLevel level = resolveLevel(server, session.dimensionId());
+            if (level == null || !level.isLoaded(pos)) {
+                continue;
+            }
+            if (!level.getBlockState(pos).is(Blocks.WATER_CAULDRON)) {
+                brewState.removeSessionByKey(key);
+                LAST_PHASES.remove(key);
+                continue;
+            }
+            if (!hasNearbyPlayer(level, pos)) {
+                continue;
+            }
+
+            long nowSec = session.startTimeEpoch() >= 1_000_000_000L ? nowUnixSec : nowWorldSec;
+            Optional<BrewCalculator.RecipeMatch> matchOpt = BrewCalculator.matchRecipe(
+                    session.ingredients(),
+                    ConfigManager.getRecipes()
+            );
+            BrewRecipe recipe = matchOpt.map(BrewCalculator.RecipeMatch::recipe).orElse(null);
+            BrewCalculator.BrewPhase phase = BrewCalculator.evaluateBrewPhase(recipe, session.startTimeEpoch(), nowSec);
+            BrewCalculator.BrewPhase previous = LAST_PHASES.put(key, phase);
+            boolean phaseChanged = previous != null && previous != phase;
+
+            emitBrewingParticles(level, pos, phase, recipe, phaseChanged);
+        }
+    }
+
+    public static void emitBrewingParticles(
+            ServerLevel level,
+            BlockPos pos,
+            BrewCalculator.BrewPhase phase,
+            @Nullable BrewRecipe recipe,
+            boolean phaseChanged
+    ) {
+        double cx = pos.getX() + 0.5;
+        double cy = pos.getY() + 0.92;
+        double cz = pos.getZ() + 0.5;
+        ColorParticleOption drinkColor = recipe != null ? createDrinkColorParticle(recipe.colorRgb) : null;
+
+        switch (phase) {
+            case NO_RECIPE -> {
+                level.sendParticles(ParticleTypes.BUBBLE_POP, cx, cy, cz, 2, 0.18, 0.04, 0.18, 0.01);
+                level.sendParticles(ParticleTypes.WHITE_SMOKE, cx, cy + 0.08, cz, 1, 0.12, 0.05, 0.12, 0.01);
+            }
+            case HEATING -> {
+                level.sendParticles(ParticleTypes.BUBBLE_POP, cx, cy, cz, 3, 0.2, 0.05, 0.2, 0.02);
+                level.sendParticles(ParticleTypes.WHITE_SMOKE, cx, cy + 0.1, cz, 3, 0.16, 0.08, 0.16, 0.02);
+            }
+            case SIMMERING -> {
+                if (drinkColor != null) {
+                    level.sendParticles(drinkColor, cx, cy + 0.08, cz, 5, 0.22, 0.12, 0.22, 0.02);
+                }
+                level.sendParticles(ParticleTypes.BUBBLE_POP, cx, cy, cz, 3, 0.2, 0.05, 0.2, 0.02);
+                level.sendParticles(ParticleTypes.SMOKE, cx, cy + 0.12, cz, 1, 0.14, 0.06, 0.14, 0.01);
+            }
+            case OPTIMAL -> {
+                level.sendParticles(ParticleTypes.HAPPY_VILLAGER, cx, cy + 0.12, cz, 6, 0.28, 0.18, 0.28, 0.02);
+                level.sendParticles(ParticleTypes.END_ROD, cx, cy + 0.1, cz, 3, 0.18, 0.15, 0.18, 0.03);
+                if (drinkColor != null) {
+                    level.sendParticles(drinkColor, cx, cy + 0.05, cz, 3, 0.2, 0.1, 0.2, 0.02);
+                }
+                if (phaseChanged) {
+                    level.playSound(null, pos, SoundEvents.BREWING_STAND_BREW, SoundSource.BLOCKS, 0.65f, 1.2f);
+                    level.playSound(null, pos, SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.BLOCKS, 0.4f, 1.4f);
+                }
+            }
+            case PASSING -> {
+                if (drinkColor != null) {
+                    level.sendParticles(drinkColor, cx, cy + 0.06, cz, 3, 0.2, 0.1, 0.2, 0.02);
+                }
+                level.sendParticles(ParticleTypes.SMALL_FLAME, cx, cy + 0.1, cz, 3, 0.2, 0.1, 0.2, 0.02);
+                level.sendParticles(ParticleTypes.SMOKE, cx, cy + 0.14, cz, 3, 0.18, 0.08, 0.18, 0.02);
+            }
+            case OVERBREWING -> {
+                level.sendParticles(ParticleTypes.LARGE_SMOKE, cx, cy + 0.12, cz, 4, 0.2, 0.1, 0.2, 0.03);
+                level.sendParticles(ParticleTypes.FLAME, cx, cy + 0.08, cz, 3, 0.2, 0.08, 0.2, 0.02);
+                level.sendParticles(ParticleTypes.ANGRY_VILLAGER, cx, cy + 0.2, cz, 2, 0.22, 0.12, 0.22, 0.01);
+                if (phaseChanged) {
+                    level.playSound(null, pos, SoundEvents.FIRE_EXTINGUISH, SoundSource.BLOCKS, 0.45f, 1.25f);
+                }
+            }
+            case BURNT -> {
+                level.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, cx, cy + 0.15, cz, 2, 0.15, 0.1, 0.15, 0.02);
+                level.sendParticles(ParticleTypes.LARGE_SMOKE, cx, cy + 0.1, cz, 3, 0.2, 0.1, 0.2, 0.03);
+                level.sendParticles(ParticleTypes.WITCH, cx, cy + 0.08, cz, 4, 0.22, 0.12, 0.22, 0.02);
+                if (phaseChanged) {
+                    level.playSound(null, pos, SoundEvents.LAVA_EXTINGUISH, SoundSource.BLOCKS, 0.55f, 0.7f);
+                }
+            }
+        }
+    }
+
+    private static ColorParticleOption createDrinkColorParticle(int colorRgb) {
+        float r = ((colorRgb >> 16) & 0xFF) / 255.0f;
+        float g = ((colorRgb >> 8) & 0xFF) / 255.0f;
+        float b = (colorRgb & 0xFF) / 255.0f;
+        return ColorParticleOption.create(ParticleTypes.ENTITY_EFFECT, r, g, b);
+    }
+
+    private static @Nullable ServerLevel resolveLevel(MinecraftServer server, String dimensionId) {
+        if (dimensionId == null || dimensionId.isBlank()) {
+            return server.overworld();
+        }
+        Identifier id = Identifier.tryParse(dimensionId);
+        if (id == null) {
+            return null;
+        }
+        return server.getLevel(ResourceKey.create(Registries.DIMENSION, id));
+    }
+
+    private static boolean hasNearbyPlayer(ServerLevel level, BlockPos pos) {
+        double cx = pos.getX() + 0.5;
+        double cy = pos.getY() + 0.5;
+        double cz = pos.getZ() + 0.5;
+        for (ServerPlayer player : level.players()) {
+            double dx = player.getX() - cx;
+            double dy = player.getY() - cy;
+            double dz = player.getZ() - cz;
+            if (dx * dx + dy * dy + dz * dz <= PARTICLE_VIEW_RANGE_SQ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static boolean hasHeatSourceBelow(Level level, BlockPos cauldronPos) {

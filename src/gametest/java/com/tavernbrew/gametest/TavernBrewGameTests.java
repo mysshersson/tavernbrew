@@ -5,7 +5,9 @@ import com.tavernbrew.TavernBrewMod;
 import com.tavernbrew.aging.BarrelAgingHelper;
 import com.tavernbrew.alcohol.AlcoholManager;
 import com.tavernbrew.alcohol.PlayerAlcoholState;
+import com.tavernbrew.brewing.BrewCalculator;
 import com.tavernbrew.brewing.BrewSession;
+import com.tavernbrew.brewing.CauldronBrewHandler;
 import com.tavernbrew.brewing.CauldronBrewState;
 import com.tavernbrew.component.BrewData;
 import com.tavernbrew.component.BrewDataComponents;
@@ -474,5 +476,47 @@ public final class TavernBrewGameTests {
                 "Expected revoCount to reset to 0 after 3rd REVO death");
 
         helper.succeed();
+    }
+
+    @GameTest(maxTicks = 80)
+    public void cauldronPhasedBrewingParticlesAndTickLoop(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos heatRel = new BlockPos(1, 1, 1);
+        BlockPos cauldronRel = new BlockPos(1, 2, 1);
+        BlockPos cauldronAbs = helper.absolutePos(cauldronRel);
+
+        helper.setBlock(heatRel, Blocks.CAMPFIRE.defaultBlockState().setValue(CampfireBlock.LIT, true));
+        helper.setBlock(cauldronRel, Blocks.WATER_CAULDRON.defaultBlockState().setValue(LayeredCauldronBlock.LEVEL, 3));
+
+        var revoRecipe = ConfigManager.getRecipe("revo").orElseThrow();
+        for (BrewCalculator.BrewPhase phase : BrewCalculator.BrewPhase.values()) {
+            CauldronBrewHandler.emitBrewingParticles(level, cauldronAbs, phase, revoRecipe, true);
+        }
+
+        // Start a real session at OPTIMAL timing with a nearby player and verify the 20-tick server loop runs cleanly
+        CauldronBrewState brewState = CauldronBrewState.get(level.getServer());
+        long optStart = BarrelAgingHelper.currentWorldSeconds(level) - revoRecipe.optimalBrewSeconds;
+        brewState.putSession(level, cauldronAbs, new BrewSession(
+                optStart,
+                revoRecipe.ingredients,
+                level.dimension().identifier().toString(),
+                3,
+                "ParticleTester"
+        ));
+
+        var watcher = helper.makeMockServerPlayerInLevel();
+        watcher.setPos(cauldronAbs.getX() + 1.5, cauldronAbs.getY(), cauldronAbs.getZ() + 0.5);
+
+        helper.runAfterDelay(25, () -> {
+            helper.assertTrue(brewState.getSession(level, cauldronAbs).isPresent(),
+                    "Active water cauldron session should remain intact after particle tick");
+            // Remove cauldron without PlayerBlockBreakEvents -> next particle tick should auto-prune stale session
+            helper.setBlock(cauldronRel, Blocks.AIR.defaultBlockState());
+            helper.runAfterDelay(25, () -> {
+                helper.assertTrue(brewState.getSession(level, cauldronAbs).isEmpty(),
+                        "Stale session should be auto-pruned when cauldron block disappears");
+                helper.succeed();
+            });
+        });
     }
 }

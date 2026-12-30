@@ -55,8 +55,42 @@ public final class CauldronBrewState extends SavedData {
     }
 
     public void removeSession(ServerLevel level, BlockPos pos) {
-        if (sessions.remove(posKey(level, pos)) != null) {
+        removeSessionByKey(posKey(level, pos));
+    }
+
+    public void removeSessionByKey(String key) {
+        if (sessions.remove(key) != null) {
             setDirty();
+        }
+    }
+
+    public Map<String, BrewSession> snapshotSessions() {
+        return new HashMap<>(sessions);
+    }
+
+    public static BlockPos parseBlockPos(String key) {
+        if (key == null) {
+            return null;
+        }
+        int sep = key.indexOf('|');
+        if (sep < 0 || sep + 1 >= key.length()) {
+            return null;
+        }
+        int c1 = key.indexOf(',', sep + 1);
+        if (c1 < 0) {
+            return null;
+        }
+        int c2 = key.indexOf(',', c1 + 1);
+        if (c2 < 0 || c2 + 1 >= key.length()) {
+            return null;
+        }
+        try {
+            int x = Integer.parseInt(key.substring(sep + 1, c1));
+            int y = Integer.parseInt(key.substring(c1 + 1, c2));
+            int z = Integer.parseInt(key.substring(c2 + 1));
+            return new BlockPos(x, y, z);
+        } catch (NumberFormatException ignored) {
+            return null;
         }
     }
 

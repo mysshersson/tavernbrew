@@ -2,9 +2,11 @@ package com.tavernbrew;
 
 import com.tavernbrew.aging.BarrelAgingHelper;
 import com.tavernbrew.brewing.BrewCalculator;
+import com.tavernbrew.brewing.CauldronBrewState;
 import com.tavernbrew.component.BrewData;
 import com.tavernbrew.config.BrewRecipe;
 import com.tavernbrew.config.ConfigManager;
+import net.minecraft.core.BlockPos;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -181,5 +183,47 @@ class BrewCalculatorTest {
         assertFalse(fresh.isSlop());
         assertEquals(5, fresh.stars());
         assertTrue(fresh.finalized());
+    }
+
+    @Test
+    void brewPhaseTimelineMatchesFiveStarWindowExactly() {
+        long t0 = 500_000L;
+        assertEquals(BrewCalculator.BrewPhase.NO_RECIPE, BrewCalculator.evaluateBrewPhase(null, t0, t0 + 10));
+
+        // Apple Cider: min=25, opt=50, max=95 -> optimalStart=43.75, optimalEnd=61.25, maxHard=142.5
+        BrewRecipe cider = findRecipe("apple_cider");
+        assertEquals(BrewCalculator.BrewPhase.HEATING, BrewCalculator.evaluateBrewPhase(cider, t0, t0 + 10));
+        assertEquals(BrewCalculator.BrewPhase.HEATING, BrewCalculator.evaluateBrewPhase(cider, t0, t0 + 24));
+        assertEquals(BrewCalculator.BrewPhase.SIMMERING, BrewCalculator.evaluateBrewPhase(cider, t0, t0 + 25));
+        assertEquals(BrewCalculator.BrewPhase.SIMMERING, BrewCalculator.evaluateBrewPhase(cider, t0, t0 + 43));
+        assertEquals(BrewCalculator.BrewPhase.OPTIMAL, BrewCalculator.evaluateBrewPhase(cider, t0, t0 + 44));
+        assertEquals(BrewCalculator.BrewPhase.OPTIMAL, BrewCalculator.evaluateBrewPhase(cider, t0, t0 + 50));
+        assertEquals(BrewCalculator.BrewPhase.OPTIMAL, BrewCalculator.evaluateBrewPhase(cider, t0, t0 + 61));
+        assertEquals(BrewCalculator.BrewPhase.PASSING, BrewCalculator.evaluateBrewPhase(cider, t0, t0 + 62));
+        assertEquals(BrewCalculator.BrewPhase.PASSING, BrewCalculator.evaluateBrewPhase(cider, t0, t0 + 95));
+        assertEquals(BrewCalculator.BrewPhase.OVERBREWING, BrewCalculator.evaluateBrewPhase(cider, t0, t0 + 96));
+        assertEquals(BrewCalculator.BrewPhase.OVERBREWING, BrewCalculator.evaluateBrewPhase(cider, t0, t0 + 142));
+        assertEquals(BrewCalculator.BrewPhase.BURNT, BrewCalculator.evaluateBrewPhase(cider, t0, t0 + 143));
+
+        // Verify OPTIMAL corresponds 1:1 with quality >= 90 (5 stars on non-aging drink) and BURNT -> slop
+        for (int elapsed = 0; elapsed <= 160; elapsed++) {
+            BrewCalculator.BrewPhase phase = BrewCalculator.evaluateBrewPhase(cider, t0, t0 + elapsed);
+            BrewData result = BrewCalculator.evaluateCauldronBrew(cider, 1.0, t0, t0 + elapsed, "Tester");
+            if (phase == BrewCalculator.BrewPhase.OPTIMAL) {
+                assertEquals(5, result.stars(), "Expected 5 stars during OPTIMAL at elapsed=" + elapsed);
+                assertTrue(result.brewQuality() >= 90, "Expected brewQuality >= 90 during OPTIMAL at elapsed=" + elapsed);
+            } else if (phase == BrewCalculator.BrewPhase.BURNT) {
+                assertTrue(result.isSlop(), "Expected slop during BURNT at elapsed=" + elapsed);
+            }
+        }
+    }
+
+    @Test
+    void cauldronStateParsesPosKeysSafely() {
+        assertEquals(new BlockPos(12, 64, -35), CauldronBrewState.parseBlockPos("minecraft:overworld|12,64,-35"));
+        assertEquals(new BlockPos(-100, -10, 0), CauldronBrewState.parseBlockPos("minecraft:the_nether|-100,-10,0"));
+        assertNull(CauldronBrewState.parseBlockPos(null));
+        assertNull(CauldronBrewState.parseBlockPos("invalid_key"));
+        assertNull(CauldronBrewState.parseBlockPos("minecraft:overworld|12,bad,5"));
     }
 }
