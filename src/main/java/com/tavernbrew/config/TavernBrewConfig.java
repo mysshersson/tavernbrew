@@ -1,7 +1,7 @@
 package com.tavernbrew.config;
 
 public final class TavernBrewConfig {
-    public static final int CURRENT_RECIPES_SCHEMA_VERSION = 3;
+    public static final int CURRENT_RECIPES_SCHEMA_VERSION = 4;
 
     /**
      * Tracks default recipe migrations so upgrading the mod automatically adds new default drinks
@@ -92,6 +92,11 @@ public final class TavernBrewConfig {
     public double hangoverCureBacReduction = 35.0;
 
     /**
+     * Minimum food nutrition value required to count as hearty snack ("закуска") that resets active trip effects.
+     */
+    public int tripResetFoodMinNutrition = 6;
+
+    /**
      * Max ingredients allowed per cauldron brew session.
      */
     public int maxIngredientsPerCauldron = 16;
@@ -100,4 +105,44 @@ public final class TavernBrewConfig {
      * Number of bottles a single full cauldron brew yields before emptying.
      */
     public int bottlesPerCauldron = 3;
+
+    /**
+     * Configurable coefficients for zero-tick lazy barrel aging (AgingCalculator).
+     */
+    public AgingConfig aging = new AgingConfig();
+
+    public static final class AgingConfig {
+        public double netherSpeedMultiplier = 2.5;
+        public int cellarMaxY = 0;
+        public double cellarSpeedMultiplier = 1.0;
+        public double cellarQualityCapBonus = 0.15;
+        public double cellarVintageTimeDiscount = 0.25;
+
+        public int highlandMinY = 120;
+        public double highlandSpeedMultiplier = 0.8;
+        public double highlandNegativeEffectReduction = 0.25;
+
+        public double matchingWoodQualityBonus = 0.10;
+        public double oakHangoverReduction = 0.15;
+        public double spruceWarmingBuffBonus = 0.15;
+        public double cherryPositiveBuffBonus = 0.20;
+
+        public double fullMaturationEffectiveHours = 168.0;
+        public double maxAgingQualityGain = 0.30;
+
+        public double defaultMaxSafeNetherHours = 24.0;
+        public double scorchedQualityPenalty = 0.45;
+        public double scorchedAlcoholMultiplier = 1.65;
+
+        public double agedMinRealHours = 24.0;
+        public double agedMinQuality = 0.75;
+        public double vintageMinRealDays = 7.0;
+        public double vintageMinQuality = 0.90;
+        public double grandReserveMinRealDays = 30.0;
+        public double grandReserveMinQuality = 0.95;
+
+        public double vintageDurationBonus = 0.35;
+        public double vintageHangoverReduction = 0.90;
+        public double grandReserveDurationBonus = 0.50;
+    }
 }

@@ -92,7 +92,13 @@ public final class ConfigManager {
         }
         try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
             TavernBrewConfig parsed = GSON.fromJson(reader, TavernBrewConfig.class);
-            return parsed != null ? parsed : new TavernBrewConfig();
+            if (parsed == null) {
+                return new TavernBrewConfig();
+            }
+            if (parsed.aging == null) {
+                parsed.aging = new TavernBrewConfig.AgingConfig();
+            }
+            return parsed;
         } catch (Exception e) {
             TavernBrewMod.LOGGER.error("Failed to read {}, using defaults", path, e);
             return new TavernBrewConfig();
@@ -184,6 +190,8 @@ public final class ConfigManager {
         mulledWine.agingRequired = false;
         mulledWine.preferredBarrel = "oak";
         mulledWine.optimalAgingDays = 1.0;
+        mulledWine.category = "spirit_wine";
+        mulledWine.maxSafeNetherHours = 24.0;
         mulledWine.alcoholStrength = 14;
         mulledWine.warming = true;
         mulledWine.effects.add(new BrewRecipe.EffectEntry("minecraft:regeneration", 20, 0, true));
@@ -201,8 +209,10 @@ public final class ConfigManager {
         mead.optimalBrewSeconds = 110;
         mead.maxBrewSeconds = 180;
         mead.agingRequired = true;
-        mead.preferredBarrel = "oak";
+        mead.preferredBarrel = "cherry";
         mead.optimalAgingDays = 3.0;
+        mead.category = "cider_fruit";
+        mead.maxSafeNetherHours = 24.0;
         mead.alcoholStrength = 22;
         mead.warming = true;
         mead.effects.add(new BrewRecipe.EffectEntry("minecraft:haste", 45, 0, true));
@@ -221,8 +231,10 @@ public final class ConfigManager {
         darkWinterBeer.optimalBrewSeconds = 150;
         darkWinterBeer.maxBrewSeconds = 240;
         darkWinterBeer.agingRequired = true;
-        darkWinterBeer.preferredBarrel = "dark_oak";
+        darkWinterBeer.preferredBarrel = "spruce";
         darkWinterBeer.optimalAgingDays = 4.0;
+        darkWinterBeer.category = "beer_winter";
+        darkWinterBeer.maxSafeNetherHours = 20.0;
         darkWinterBeer.alcoholStrength = 24;
         darkWinterBeer.warming = true;
         darkWinterBeer.effects.add(new BrewRecipe.EffectEntry("minecraft:resistance", 45, 0, true));
@@ -244,6 +256,8 @@ public final class ConfigManager {
         eggnog.agingRequired = false;
         eggnog.preferredBarrel = "spruce";
         eggnog.optimalAgingDays = 1.0;
+        eggnog.category = "beer_winter";
+        eggnog.maxSafeNetherHours = 16.0;
         eggnog.alcoholStrength = 20;
         eggnog.warming = true;
         eggnog.effects.add(new BrewRecipe.EffectEntry("minecraft:absorption", 60, 0, true));
@@ -261,8 +275,10 @@ public final class ConfigManager {
         appleCider.optimalBrewSeconds = 50;
         appleCider.maxBrewSeconds = 95;
         appleCider.agingRequired = false;
-        appleCider.preferredBarrel = "any";
+        appleCider.preferredBarrel = "cherry";
         appleCider.optimalAgingDays = 1.0;
+        appleCider.category = "cider_fruit";
+        appleCider.maxSafeNetherHours = 20.0;
         appleCider.alcoholStrength = 12;
         appleCider.warming = false;
         appleCider.effects.add(new BrewRecipe.EffectEntry("minecraft:speed", 40, 0, true));
@@ -280,8 +296,10 @@ public final class ConfigManager {
         frostTincture.optimalBrewSeconds = 200;
         frostTincture.maxBrewSeconds = 320;
         frostTincture.agingRequired = true;
-        frostTincture.preferredBarrel = "spruce";
+        frostTincture.preferredBarrel = "oak";
         frostTincture.optimalAgingDays = 5.0;
+        frostTincture.category = "spirit_wine";
+        frostTincture.maxSafeNetherHours = 18.0;
         frostTincture.alcoholStrength = 38;
         frostTincture.warming = false;
         frostTincture.effects.add(new BrewRecipe.EffectEntry("minecraft:strength", 18, 1, true));
@@ -299,8 +317,10 @@ public final class ConfigManager {
         paleBeer.optimalBrewSeconds = 75;
         paleBeer.maxBrewSeconds = 135;
         paleBeer.agingRequired = false;
-        paleBeer.preferredBarrel = "oak";
+        paleBeer.preferredBarrel = "spruce";
         paleBeer.optimalAgingDays = 2.0;
+        paleBeer.category = "beer_winter";
+        paleBeer.maxSafeNetherHours = 20.0;
         paleBeer.alcoholStrength = 16;
         paleBeer.warming = false;
         paleBeer.effects.add(new BrewRecipe.EffectEntry("minecraft:haste", 30, 0, true));
@@ -319,8 +339,10 @@ public final class ConfigManager {
         tavernAle.optimalBrewSeconds = 110;
         tavernAle.maxBrewSeconds = 180;
         tavernAle.agingRequired = true;
-        tavernAle.preferredBarrel = "oak";
+        tavernAle.preferredBarrel = "spruce";
         tavernAle.optimalAgingDays = 3.0;
+        tavernAle.category = "beer_winter";
+        tavernAle.maxSafeNetherHours = 24.0;
         tavernAle.alcoholStrength = 20;
         tavernAle.warming = false;
         tavernAle.effects.add(new BrewRecipe.EffectEntry("minecraft:absorption", 45, 0, true));
@@ -341,6 +363,8 @@ public final class ConfigManager {
         whiskey.agingRequired = true;
         whiskey.preferredBarrel = "oak";
         whiskey.optimalAgingDays = 5.0;
+        whiskey.category = "spirit_wine";
+        whiskey.maxSafeNetherHours = 30.0;
         whiskey.alcoholStrength = 36;
         whiskey.warming = true;
         whiskey.effects.add(new BrewRecipe.EffectEntry("minecraft:strength", 25, 0, true));
@@ -363,6 +387,8 @@ public final class ConfigManager {
         jagermeister.agingRequired = true;
         jagermeister.preferredBarrel = "dark_oak";
         jagermeister.optimalAgingDays = 4.0;
+        jagermeister.category = "spirit_wine";
+        jagermeister.maxSafeNetherHours = 28.0;
         jagermeister.alcoholStrength = 35;
         jagermeister.warming = true;
         jagermeister.effects.add(new BrewRecipe.EffectEntry("minecraft:regeneration", 25, 0, true));
@@ -385,6 +411,8 @@ public final class ConfigManager {
         lvivske.agingRequired = true;
         lvivske.preferredBarrel = "spruce";
         lvivske.optimalAgingDays = 3.0;
+        lvivske.category = "beer_winter";
+        lvivske.maxSafeNetherHours = 22.0;
         lvivske.alcoholStrength = 18;
         lvivske.warming = true;
         lvivske.effects.add(new BrewRecipe.EffectEntry("minecraft:regeneration", 20, 0, true));
@@ -405,8 +433,10 @@ public final class ConfigManager {
         revo.optimalBrewSeconds = 55;
         revo.maxBrewSeconds = 100;
         revo.agingRequired = false;
-        revo.preferredBarrel = "any";
+        revo.preferredBarrel = "cherry";
         revo.optimalAgingDays = 1.0;
+        revo.category = "cider_fruit";
+        revo.maxSafeNetherHours = 12.0;
         revo.alcoholStrength = 18;
         revo.warming = false;
         revo.revoEscalation = true;
@@ -415,6 +445,32 @@ public final class ConfigManager {
         revo.effects.add(new BrewRecipe.EffectEntry("minecraft:jump_boost", 45, 0, true));
         revo.effects.add(new BrewRecipe.EffectEntry("minecraft:strength", 30, 0, true));
         list.add(revo);
+
+        // 13. Багровый нектар (незер-нарост + багровый гриб + огненный порошок + сахар) — адская перегонка, PSYCHEDELIC
+        BrewRecipe crimsonNectar = new BrewRecipe();
+        crimsonNectar.id = "crimson_nectar";
+        crimsonNectar.displayName = "Багровый нектар";
+        crimsonNectar.modelId = "tavernbrew:crimson_nectar";
+        crimsonNectar.colorRgb = 0xB5179E;
+        crimsonNectar.ingredients.put("minecraft:nether_wart", 3);
+        crimsonNectar.ingredients.put("minecraft:crimson_fungus", 2);
+        crimsonNectar.ingredients.put("minecraft:blaze_powder", 1);
+        crimsonNectar.ingredients.put("minecraft:sugar", 1);
+        crimsonNectar.minBrewSeconds = 80;
+        crimsonNectar.optimalBrewSeconds = 140;
+        crimsonNectar.maxBrewSeconds = 220;
+        crimsonNectar.agingRequired = true;
+        crimsonNectar.preferredBarrel = "crimson";
+        crimsonNectar.optimalAgingDays = 3.0;
+        crimsonNectar.category = "nether_rare";
+        crimsonNectar.maxSafeNetherHours = 48.0;
+        crimsonNectar.psychedelic = true;
+        crimsonNectar.alcoholStrength = 34;
+        crimsonNectar.warming = true;
+        crimsonNectar.effects.add(new BrewRecipe.EffectEntry("minecraft:night_vision", 60, 0, true));
+        crimsonNectar.effects.add(new BrewRecipe.EffectEntry("minecraft:slow_falling", 35, 0, true));
+        crimsonNectar.effects.add(new BrewRecipe.EffectEntry("minecraft:regeneration", 20, 0, true));
+        list.add(crimsonNectar);
 
         return list;
     }

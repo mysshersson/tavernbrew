@@ -35,6 +35,8 @@ public final class PlayerAlcoholState {
     private boolean hangoverActive;
     private int revoCount;
     private long revoLastDrinkSecond;
+    private double hangoverMultiplier = 1.0;
+    private double negativeEffectMultiplier = 1.0;
 
     public PlayerAlcoholState() {
         this(0.0, false, false, 0, 0L);
@@ -90,6 +92,19 @@ public final class PlayerAlcoholState {
         this.hangoverActive = hangoverActive;
     }
 
+    public double getHangoverMultiplier() {
+        return hangoverMultiplier;
+    }
+
+    public double getNegativeEffectMultiplier() {
+        return negativeEffectMultiplier;
+    }
+
+    public void applyCraftDrinkModifiers(double hangoverMult, double negativeMult) {
+        this.hangoverMultiplier = Math.clamp(hangoverMult, 0.0, 2.0);
+        this.negativeEffectMultiplier = Math.clamp(negativeMult, 0.25, 2.0);
+    }
+
     public int getRevoCount() {
         return revoCount;
     }
@@ -129,6 +144,8 @@ public final class PlayerAlcoholState {
         this.bac = 0.0;
         this.hangoverPending = false;
         this.hangoverActive = false;
+        this.hangoverMultiplier = 1.0;
+        this.negativeEffectMultiplier = 1.0;
         resetRevo();
     }
 

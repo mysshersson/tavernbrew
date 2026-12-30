@@ -7,17 +7,30 @@ import com.tavernbrew.config.BrewRecipe;
 import com.tavernbrew.config.ConfigManager;
 import com.tavernbrew.item.BrewDrinkItem;
 import com.tavernbrew.item.BrewItems;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.TextColor;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SignBlock;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraft.world.level.block.entity.SignTextSlot;
+import net.minecraft.world.phys.BlockHitResult;
+import org.jetbrains.annotations.Nullable;
 
 import java.time.Instant;
 import java.util.List;
@@ -25,10 +38,11 @@ import java.util.Locale;
 import java.util.Optional;
 
 /**
- * Zero-tick lazy barrel aging logic using monotonic Minecraft world game time (20 ticks = 1 sec, 24000 ticks = 1 day),
- * so aging works both in normal gameplay AND with /tick sprint:
- * - On barrel open: finalizes elapsed aging time for all BrewDrink stacks inside.
- * - On barrel close (when opener count drops to 0): stamps agingStartEpoch on remaining BrewDrink stacks.
+ * Strictly zero-tick lazy barrel aging controller:
+ * - Persists an immutable BarrelData passport in BarrelBlockEntity NBT on barrel close.
+ * - Inspects current aging status lazily on Shift + Right-Click with an empty hand (no GUI open).
+ * - Evaluates and permanently seals bottled drinks via AgingCalculator on barrel open.
+ * - Resets interrupted aging if a barrel is broken so drinks never age in inventory.
  */
 public final class BarrelAgingHelper {
     private static final long UNIX_EPOCH_CUTOFF = 1_000_000_000L;
@@ -37,13 +51,169 @@ public final class BarrelAgingHelper {
     private BarrelAgingHelper() {
     }
 
+    public static void register() {
+        // Shift + Right-Click empty-handed on a barrel -> lazy inspection without interrupting aging
+        UseBlockCallback.EVENT.register(BarrelAgingHelper::onInspectBarrel);
+
+        // Breaking a barrel resets any unfinalized aging stacks so they don't tick/age in inventory
+        PlayerBlockBreakEvents.BEFORE.register((world, player, pos, state, blockEntity) -> {
+            if (!world.isClientSide() && state.is(Blocks.BARREL) && blockEntity instanceof BarrelBlockEntity barrel) {
+                onBarrelBroken(barrel);
+            }
+            return true;
+        });
+    }
+
     /**
-     * Returns monotonic server world seconds derived from Overworld gameTime (at 20 TPS: 1200s = 1 MC day).
-     * Offset by WORLD_CLOCK_OFFSET so timestamps are always strictly positive and well below UNIX_EPOCH_CUTOFF.
+     * Returns monotonic server world seconds derived from Overworld gameTime (used for cauldron timers & legacy bottles).
      */
     public static long currentWorldSeconds(Level level) {
         long ticks = level.getServer() != null ? level.getServer().overworld().getGameTime() : level.getGameTime();
         return WORLD_CLOCK_OFFSET + Math.max(0L, ticks / 20L);
+    }
+
+    private static InteractionResult onInspectBarrel(
+            Player player,
+            Level world,
+            InteractionHand hand,
+            BlockHitResult hitResult
+    ) {
+        if (hand != InteractionHand.MAIN_HAND
+                || !(world instanceof ServerLevel level)
+                || !(player instanceof ServerPlayer serverPlayer)) {
+            return InteractionResult.PASS;
+        }
+        if (!serverPlayer.isShiftKeyDown() || !serverPlayer.getMainHandItem().isEmpty()) {
+            return InteractionResult.PASS;
+        }
+
+        BlockPos pos = hitResult.getBlockPos();
+        if (!level.getBlockState(pos).is(Blocks.BARREL)) {
+            return InteractionResult.PASS;
+        }
+        BlockEntity be = level.getBlockEntity(pos);
+        if (!(be instanceof BarrelBlockEntity barrel)) {
+            return InteractionResult.PASS;
+        }
+
+        BarrelData passport = resolveActivePassport(barrel, level);
+        if (passport == null) {
+            return InteractionResult.PASS;
+        }
+
+        long nowUnixSec = Instant.now().getEpochSecond();
+        BrewRecipe recipe = ConfigManager.getRecipe(passport.recipeKey()).orElse(null);
+        AgingCalculator.AgingResult eval = AgingCalculator.evaluate(passport, recipe, nowUnixSec);
+
+        String recipeName = recipe != null ? recipe.displayName : passport.recipeKey();
+        String elapsedText = AgingCalculator.formatDurationHours(eval.realHours());
+        int qualityPct = Math.round(eval.finalQuality() * 100.0f);
+        String tierLabel = eval.scorched() ? "Жжёный (перегорел)" : eval.tier().displayName();
+        int tierRgb = eval.scorched() ? 0xE8590C : eval.tier().colorRgb();
+
+        // Compact actionbar readout
+        StringBuilder overlay = new StringBuilder();
+        overlay.append("🪵 ").append(recipeName)
+                .append(" • ").append(elapsedText)
+                .append(" • ").append(qualityPct).append("% (").append(tierLabel).append(")");
+        if (eval.scorched()) {
+            overlay.append(" • 🔥 ПЕРЕГОРЕЛО!");
+        } else if (eval.zone() == AgingCalculator.EnvironmentZone.NETHER && !eval.wood().isNetherHeatResistant()) {
+            overlay.append(" • ⚠ Незер: до перегорания ")
+                    .append(AgingCalculator.formatDurationHours(eval.remainingSafeNetherHours()));
+        }
+        serverPlayer.sendOverlayMessage(Component.literal(overlay.toString())
+                .withStyle(style -> style.withBold(eval.scorched()).withColor(TextColor.fromRgb(tierRgb))));
+
+        // Detailed chat readout
+        serverPlayer.sendSystemMessage(Component.literal("🪵 Бочка: ")
+                .withStyle(style -> style.withColor(TextColor.fromRgb(0xF5B841)))
+                .append(Component.literal(recipeName)
+                        .withStyle(style -> style.withBold(true).withColor(TextColor.fromRgb(tierRgb))))
+                .append(Component.literal(" (" + eval.wood().displayName() + " • " + eval.zone().displayName() + ", Y: " + eval.barrelY() + ")")
+                        .withStyle(style -> style.withColor(TextColor.fromRgb(0xC9B99B)))));
+
+        serverPlayer.sendSystemMessage(Component.literal("   ⏱ Выдержка: ")
+                .withStyle(ChatFormatting.GRAY)
+                .append(Component.literal(elapsedText)
+                        .withStyle(ChatFormatting.WHITE))
+                .append(Component.literal(" (эфф. " + AgingCalculator.formatDurationHours(eval.effectiveHours()) + ")")
+                        .withStyle(ChatFormatting.DARK_GRAY))
+                .append(Component.literal(" • Качество: " + qualityPct + "% • Тир: ")
+                        .withStyle(ChatFormatting.GRAY))
+                .append(Component.literal(tierLabel)
+                        .withStyle(style -> style.withBold(true).withColor(TextColor.fromRgb(tierRgb)))));
+
+        if (eval.scorched()) {
+            serverPlayer.sendSystemMessage(Component.literal("   🔥 ПЕРЕГОРЕЛО! Древесина не выдержала жар Незера — внутри Жжёный / Адский самогон!")
+                    .withStyle(style -> style.withBold(true).withColor(TextColor.fromRgb(0xFF595E))));
+        } else {
+            if (eval.zone() == AgingCalculator.EnvironmentZone.NETHER && !eval.wood().isNetherHeatResistant()) {
+                serverPlayer.sendSystemMessage(Component.literal("   ⚠ Осторожно (Незер): перегорит через "
+                                + AgingCalculator.formatDurationHours(eval.remainingSafeNetherHours())
+                                + "! Для безопасности используйте Багровое или Искажённое дерево.")
+                        .withStyle(style -> style.withColor(TextColor.fromRgb(0xFF922B))));
+            }
+            if (eval.nextTier() != null && eval.hoursToNextTier() > 0.0) {
+                serverPlayer.sendSystemMessage(Component.literal("   ✦ До тира «" + eval.nextTier().displayName() + "»: ещё "
+                                + AgingCalculator.formatDurationHours(eval.hoursToNextTier()))
+                        .withStyle(style -> style.withColor(TextColor.fromRgb(0xA5D8FF))));
+            }
+        }
+
+        return InteractionResult.SUCCESS;
+    }
+
+    public static @Nullable BarrelData resolveActivePassport(BarrelBlockEntity barrel, Level level) {
+        if (barrel instanceof BarrelPassportHolder holder) {
+            BarrelData stored = holder.tavernbrew$getPassport();
+            if (stored != null && stored.startEpochSec() > 0L) {
+                return stored;
+            }
+        }
+        // Fallback: synthesize passport from first active aging bottle inside the barrel (for legacy barrels)
+        BarrelWood detectedWood = detectBarrelWood(level, barrel.getBlockPos());
+        Identifier dimId = level.dimension().identifier();
+        int y = barrel.getBlockPos().getY();
+        for (int slot = 0; slot < barrel.getContainerSize(); slot++) {
+            ItemStack stack = barrel.getItem(slot);
+            if (stack.isEmpty() || !stack.is(BrewItems.BREW_DRINK)) {
+                continue;
+            }
+            BrewData data = stack.get(BrewDataComponents.BREW_DATA);
+            if (data != null && !data.isSlop() && data.isAging()) {
+                long start = data.agingStartEpoch();
+                if (start < UNIX_EPOCH_CUTOFF) {
+                    long elapsedWorld = Math.max(0L, currentWorldSeconds(level) - start);
+                    start = Math.max(1L, Instant.now().getEpochSecond() - elapsedWorld);
+                }
+                return data.toBarrelPassport(start, detectedWood, y, dimId);
+            }
+        }
+        return null;
+    }
+
+    public static void onBarrelBroken(BarrelBlockEntity barrel) {
+        boolean changed = false;
+        if (barrel instanceof BarrelPassportHolder holder && holder.tavernbrew$getPassport() != null) {
+            holder.tavernbrew$setPassport(null);
+            changed = true;
+        }
+        for (int slot = 0; slot < barrel.getContainerSize(); slot++) {
+            ItemStack stack = barrel.getItem(slot);
+            if (stack.isEmpty() || !stack.is(BrewItems.BREW_DRINK)) {
+                continue;
+            }
+            BrewData data = stack.get(BrewDataComponents.BREW_DATA);
+            if (data != null && !data.isSlop() && data.isAging()) {
+                stack.set(BrewDataComponents.BREW_DATA, data.withAgingInterrupted());
+                BrewDrinkItem.refreshPresentation(stack);
+                changed = true;
+            }
+        }
+        if (changed) {
+            barrel.setChanged();
+        }
     }
 
     public static void onBarrelOpen(BarrelBlockEntity barrel) {
@@ -55,7 +225,10 @@ public final class BarrelAgingHelper {
         long nowWorldSec = currentWorldSeconds(level);
         long nowUnixSec = Instant.now().getEpochSecond();
         long daySeconds = ConfigManager.getConfig().agingDaySeconds;
-        String detectedWood = detectBarrelWoodType(level, barrel.getBlockPos());
+        BarrelWood detectedWood = detectBarrelWood(level, barrel.getBlockPos());
+        Identifier dimId = level.dimension().identifier();
+        int barrelY = barrel.getBlockPos().getY();
+        BarrelData barrelPassport = (barrel instanceof BarrelPassportHolder holder) ? holder.tavernbrew$getPassport() : null;
         boolean changed = false;
 
         int size = barrel.getContainerSize();
@@ -72,19 +245,39 @@ public final class BarrelAgingHelper {
             if (recipeOpt.isEmpty()) {
                 continue;
             }
+            BrewRecipe recipe = recipeOpt.get();
 
-            // Backward compatibility: handle legacy bottles stamped with Unix epoch (> 1e9)
-            long nowForBottle = data.agingStartEpoch() >= UNIX_EPOCH_CUTOFF ? nowUnixSec : nowWorldSec;
-            String barrelWood = !BrewData.BARREL_NONE.equals(data.barrelType()) ? data.barrelType() : detectedWood;
-            BrewData updated = BrewCalculator.evaluateBarrelAging(
-                    data,
-                    recipeOpt.get(),
-                    nowForBottle,
-                    daySeconds,
-                    barrelWood
-            );
+            BrewData updated;
+            if (data.agingStartEpoch() < UNIX_EPOCH_CUTOFF) {
+                // Backward compatibility: legacy bottles stamped with world-clock seconds (< 1e9)
+                String barrelWoodName = !BrewData.BARREL_NONE.equals(data.barrelType())
+                        ? data.barrelType()
+                        : detectedWood.serializedName();
+                updated = BrewCalculator.evaluateBarrelAging(
+                        data,
+                        recipe,
+                        nowWorldSec,
+                        daySeconds,
+                        barrelWoodName
+                );
+            } else {
+                // Zero-tick Unix timestamp craft aging via AgingCalculator
+                BarrelData effectivePassport = (barrelPassport != null
+                        && barrelPassport.recipeKey().equals(data.recipeId())
+                        && barrelPassport.startEpochSec() > 0L)
+                        ? barrelPassport
+                        : data.toBarrelPassport(data.agingStartEpoch(), detectedWood, barrelY, dimId);
+                AgingCalculator.AgingResult result = AgingCalculator.evaluate(effectivePassport, recipe, nowUnixSec);
+                updated = data.withCraftAgingFinalized(effectivePassport, result);
+            }
+
             stack.set(BrewDataComponents.BREW_DATA, updated);
             BrewDrinkItem.refreshPresentation(stack);
+            changed = true;
+        }
+
+        if (barrel instanceof BarrelPassportHolder holder && holder.tavernbrew$getPassport() != null) {
+            holder.tavernbrew$setPassport(null);
             changed = true;
         }
 
@@ -99,9 +292,12 @@ public final class BarrelAgingHelper {
             return;
         }
 
-        long nowWorldSec = currentWorldSeconds(level);
-        String woodType = detectBarrelWoodType(level, barrel.getBlockPos());
+        long nowUnixSec = Instant.now().getEpochSecond();
+        BarrelWood wood = detectBarrelWood(level, barrel.getBlockPos());
+        Identifier dimId = level.dimension().identifier();
+        int barrelY = barrel.getBlockPos().getY();
         boolean changed = false;
+        BarrelData firstPassport = null;
 
         int size = barrel.getContainerSize();
         for (int slot = 0; slot < size; slot++) {
@@ -113,10 +309,28 @@ public final class BarrelAgingHelper {
             if (data == null || data.isSlop() || data.isAging()) {
                 continue;
             }
-            BrewData aging = data.withAgingStarted(nowWorldSec, woodType);
+            // Sealed bottles with existing barrel history are permanently fixed and never re-age.
+            if (data.finalized() && data.hasBarrelHistory()) {
+                continue;
+            }
+
+            BrewData aging = data.withAgingStarted(nowUnixSec, wood, barrelY, dimId);
             stack.set(BrewDataComponents.BREW_DATA, aging);
             BrewDrinkItem.refreshPresentation(stack);
+            if (firstPassport == null) {
+                firstPassport = aging.toBarrelPassport(nowUnixSec, wood, barrelY, dimId);
+            }
             changed = true;
+        }
+
+        if (barrel instanceof BarrelPassportHolder holder) {
+            if (firstPassport != null) {
+                holder.tavernbrew$setPassport(firstPassport);
+                changed = true;
+            } else if (!hasAnyAgingDrink(barrel) && holder.tavernbrew$getPassport() != null) {
+                holder.tavernbrew$setPassport(null);
+                changed = true;
+            }
         }
 
         if (changed) {
@@ -124,10 +338,27 @@ public final class BarrelAgingHelper {
         }
     }
 
+    private static boolean hasAnyAgingDrink(BarrelBlockEntity barrel) {
+        for (int slot = 0; slot < barrel.getContainerSize(); slot++) {
+            ItemStack stack = barrel.getItem(slot);
+            if (!stack.isEmpty() && stack.is(BrewItems.BREW_DRINK)) {
+                BrewData data = stack.get(BrewDataComponents.BREW_DATA);
+                if (data != null && data.isAging()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    public static BarrelWood detectBarrelWood(Level level, BlockPos barrelPos) {
+        return BarrelWood.fromString(detectBarrelWoodType(level, barrelPos));
+    }
+
     /**
      * Detects barrel wood type from adjacent horizontal signs:
-     * 1. Checks written sign text (e.g. "дуб", "ель", "тёмный дуб", "oak", "spruce", "dark_oak").
-     * 2. If the sign is blank, falls back to the sign block's own WoodType (e.g. Spruce Wall Sign -> "spruce").
+     * 1. Checks written sign text (RU + EN keywords for oak, dark_oak, spruce, cherry, crimson, warped, etc.).
+     * 2. If the sign is blank, falls back to the sign block's own WoodType (e.g. Crimson Wall Sign -> "crimson").
      * 3. Defaults to "oak" if no sign is attached.
      */
     public static String detectBarrelWoodType(Level level, BlockPos barrelPos) {
@@ -175,8 +406,17 @@ public final class BarrelAgingHelper {
         if (text.contains("dark_oak") || text.contains("dark oak") || text.contains("тёмн") || text.contains("темн")) {
             return "dark_oak";
         }
+        if (text.contains("crimson") || text.contains("багр") || text.contains("кримз")) {
+            return "crimson";
+        }
+        if (text.contains("warped") || text.contains("искаж") || text.contains("варп")) {
+            return "warped";
+        }
         if (text.contains("spruce") || text.contains("ель") || text.contains("елов") || text.contains("хвой")) {
             return "spruce";
+        }
+        if (text.contains("cherry") || text.contains("вишн")) {
+            return "cherry";
         }
         if (text.contains("birch") || text.contains("берёз") || text.contains("берез")) {
             return "birch";
@@ -186,9 +426,6 @@ public final class BarrelAgingHelper {
         }
         if (text.contains("acacia") || text.contains("акац")) {
             return "acacia";
-        }
-        if (text.contains("cherry") || text.contains("вишн")) {
-            return "cherry";
         }
         if (text.contains("mangrove") || text.contains("мангр")) {
             return "mangrove";

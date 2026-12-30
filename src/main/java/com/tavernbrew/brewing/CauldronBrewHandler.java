@@ -193,7 +193,7 @@ public final class CauldronBrewHandler {
                         session.startTimeEpoch(),
                         nowSec,
                         brewerName
-                ))
+                ).withBrewerUuid(player.getUUID()))
                 .orElse(new BrewData(BrewData.SLOP_ID, 0, 0, 0L, 0L, BrewData.BARREL_NONE, brewerName, true));
 
         ItemStack drinkStack = BrewDrinkItem.createDrinkStack(brewData);

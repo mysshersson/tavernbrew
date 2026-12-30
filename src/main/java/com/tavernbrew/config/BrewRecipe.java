@@ -24,6 +24,22 @@ public final class BrewRecipe {
     public String preferredBarrel = "any";
     public double optimalAgingDays = 0.0;
 
+    /**
+     * Drink category for barrel wood affinity bonuses:
+     * "spirit_wine" (OAK/DARK_OAK), "beer_winter" (SPRUCE), "cider_fruit" (CHERRY), "nether_rare" (CRIMSON/WARPED), "general".
+     */
+    public String category = "general";
+
+    /**
+     * Maximum safe effective hours in the Nether for non-Crimson/non-Warped barrels before scorching.
+     */
+    public double maxSafeNetherHours = 24.0;
+
+    /**
+     * Whether this recipe naturally carries the PSYCHEDELIC tag (also unlocked by CRIMSON/WARPED barrel aging).
+     */
+    public boolean psychedelic = false;
+
     public int alcoholStrength = 10;
     public boolean warming = false;
 

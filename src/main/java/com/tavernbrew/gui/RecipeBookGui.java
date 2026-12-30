@@ -147,10 +147,14 @@ public final class RecipeBookGui {
                         .withStyle(style -> style.withItalic(false).withColor(TextColor.fromRgb(0xFFB347))))
                 .addLoreLine(Component.literal("   • Густой дым и пламя — перевар • Фиолетовый дым — помои")
                         .withStyle(style -> style.withItalic(false).withColor(TextColor.fromRgb(0xFF6B6B))))
-                .addLoreLine(Component.literal("4. Для 4–5★ положите бутылки в обычную бочку.")
+                .addLoreLine(Component.literal("4. Для выдержки, Винтажа (7 дн.) и Реликвии (30 дн.) кладите в бочку.")
                         .withStyle(style -> style.withItalic(false).withColor(TextColor.fromRgb(0xFFD15C))))
-                .addLoreLine(Component.literal("   Повесьте табличку (Дуб / Ель / Тёмный дуб) для породы!")
+                .addLoreLine(Component.literal("   Погреб (Y<0): +качество и Винтаж за 5.25 дн. • Горы (Y>120): -25% негатива")
                         .withStyle(style -> style.withItalic(false).withColor(TextColor.fromRgb(0xC9B99B))))
+                .addLoreLine(Component.literal("   Незер: ×2.5 скорость (Багровое/Искажённое — без перегорания + Психоделик)")
+                        .withStyle(style -> style.withItalic(false).withColor(TextColor.fromRgb(0xC77DFF))))
+                .addLoreLine(Component.literal("   Shift + ПКМ пустой рукой по бочке — осмотр выдержки без вскрытия.")
+                        .withStyle(style -> style.withItalic(false).withColor(TextColor.fromRgb(0xA5D8FF))))
                 .build();
     }
 

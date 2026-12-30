@@ -75,7 +75,7 @@ class BrewCalculatorTest {
 
     @Test
     void agingRequiredDrinkCapsInitialStarsAndImprovesInBarrel() {
-        BrewRecipe darkBeer = findRecipe("dark_winter_beer"); // agingRequired = true, preferred = dark_oak, optimalDays = 4
+        BrewRecipe darkBeer = findRecipe("dark_winter_beer"); // agingRequired = true, preferred = spruce, optimalDays = 4
         long start = 1_000_000L;
         long daySec = 1200L;
 
@@ -84,12 +84,12 @@ class BrewCalculatorTest {
         assertEquals(3, fresh.stars(), "Aging-required drinks should cap at 3 stars before aging");
         assertFalse(fresh.finalized());
 
-        // Put into dark_oak barrel for 4 days
-        BrewData inBarrel = fresh.withAgingStarted(start + 200, "dark_oak");
+        // Put into spruce barrel for 4 days
+        BrewData inBarrel = fresh.withAgingStarted(start + 200, "spruce");
         assertTrue(inBarrel.isAging());
 
         BrewData agedPreferred = BrewCalculator.evaluateBarrelAging(
-                inBarrel, darkBeer, start + 200 + (4 * daySec), daySec, "dark_oak"
+                inBarrel, darkBeer, start + 200 + (4 * daySec), daySec, "spruce"
         );
         assertEquals(5, agedPreferred.stars());
         assertEquals(4 * daySec, agedPreferred.agedSeconds());
@@ -97,28 +97,28 @@ class BrewCalculatorTest {
         assertTrue(agedPreferred.finalized());
         assertEquals("Brewer", agedPreferred.brewerName());
 
-        // Same aging in wrong barrel wood (spruce) should score lower
-        BrewData inWrongBarrel = fresh.withAgingStarted(start + 200, "spruce");
+        // Same aging in wrong barrel wood (oak) should score lower
+        BrewData inWrongBarrel = fresh.withAgingStarted(start + 200, "oak");
         BrewData agedWrong = BrewCalculator.evaluateBarrelAging(
-                inWrongBarrel, darkBeer, start + 200 + (4 * daySec), daySec, "spruce"
+                inWrongBarrel, darkBeer, start + 200 + (4 * daySec), daySec, "oak"
         );
         assertTrue(agedWrong.stars() <= agedPreferred.stars());
     }
 
     @Test
     void multiCycleBarrelAgingAccumulatesSeconds() {
-        BrewRecipe mead = findRecipe("mead"); // optimalDays = 3, preferred = oak
+        BrewRecipe mead = findRecipe("mead"); // optimalDays = 3, preferred = cherry
         long daySec = 1200L;
         long t0 = 5_000_000L;
 
         BrewData fresh = BrewCalculator.evaluateCauldronBrew(mead, 1.0, t0, t0 + 110, "Nord");
         BrewData cycle1 = BrewCalculator.evaluateBarrelAging(
-                fresh.withAgingStarted(t0 + 200, "oak"), mead, t0 + 200 + daySec, daySec, "oak"
+                fresh.withAgingStarted(t0 + 200, "cherry"), mead, t0 + 200 + daySec, daySec, "cherry"
         );
         assertEquals(daySec, cycle1.agedSeconds());
 
         BrewData cycle2 = BrewCalculator.evaluateBarrelAging(
-                cycle1.withAgingStarted(t0 + 5000, "oak"), mead, t0 + 5000 + (2 * daySec), daySec, "oak"
+                cycle1.withAgingStarted(t0 + 5000, "cherry"), mead, t0 + 5000 + (2 * daySec), daySec, "cherry"
         );
         assertEquals(3 * daySec, cycle2.agedSeconds());
         assertEquals(5, cycle2.stars());
@@ -129,6 +129,9 @@ class BrewCalculatorTest {
         assertEquals("dark_oak", BarrelAgingHelper.parseWoodKeyword("Бочка: Тёмный дуб"));
         assertEquals("spruce", BarrelAgingHelper.parseWoodKeyword("Еловая выдержка"));
         assertEquals("oak", BarrelAgingHelper.parseWoodKeyword("Oak Barrel"));
+        assertEquals("cherry", BarrelAgingHelper.parseWoodKeyword("Вишнёвая бочка"));
+        assertEquals("crimson", BarrelAgingHelper.parseWoodKeyword("Багровое дерево"));
+        assertEquals("warped", BarrelAgingHelper.parseWoodKeyword("Искажённый лес"));
         assertNull(BarrelAgingHelper.parseWoodKeyword("Просто табличка"));
     }
 

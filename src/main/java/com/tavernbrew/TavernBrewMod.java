@@ -1,11 +1,14 @@
 package com.tavernbrew;
 
+import com.tavernbrew.aging.BarrelAgingHelper;
 import com.tavernbrew.alcohol.AlcoholManager;
 import com.tavernbrew.brewing.CauldronBrewHandler;
 import com.tavernbrew.command.BrewCommand;
+import com.tavernbrew.command.BrewDebugCommand;
 import com.tavernbrew.component.BrewDataComponents;
 import com.tavernbrew.config.ConfigManager;
 import com.tavernbrew.item.BrewItems;
+import com.tavernbrew.network.TripEffectService;
 import eu.pb4.polymer.resourcepack.api.PolymerResourcePackUtils;
 import net.fabricmc.api.ModInitializer;
 import net.minecraft.resources.Identifier;
@@ -34,9 +37,12 @@ public final class TavernBrewMod implements ModInitializer {
 
         BrewDataComponents.register();
         BrewItems.register();
+        TripEffectService.register();
+        BarrelAgingHelper.register();
         CauldronBrewHandler.register();
         AlcoholManager.register();
         BrewCommand.register();
+        BrewDebugCommand.register();
 
         LOGGER.info("TavernBrew initialized (recipes loaded: {}).", ConfigManager.getRecipes().size());
     }

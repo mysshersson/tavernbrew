@@ -2,7 +2,11 @@ package com.tavernbrew.gametest;
 
 import com.mojang.authlib.GameProfile;
 import com.tavernbrew.TavernBrewMod;
+import com.tavernbrew.aging.AgeTier;
 import com.tavernbrew.aging.BarrelAgingHelper;
+import com.tavernbrew.aging.BarrelData;
+import com.tavernbrew.aging.BarrelPassportHolder;
+import com.tavernbrew.aging.BarrelWood;
 import com.tavernbrew.alcohol.AlcoholManager;
 import com.tavernbrew.alcohol.PlayerAlcoholState;
 import com.tavernbrew.brewing.BrewCalculator;
@@ -15,6 +19,7 @@ import com.tavernbrew.config.ConfigManager;
 import com.tavernbrew.item.BrewDrinkItem;
 import com.tavernbrew.item.BrewItems;
 import com.tavernbrew.item.RecipeBookItem;
+import com.tavernbrew.network.TripEffectService;
 import eu.pb4.polymer.core.api.item.PolymerItemUtils;
 import eu.pb4.polymer.resourcepack.api.PolymerResourcePackUtils;
 import net.fabricmc.fabric.api.entity.FakePlayer;
@@ -210,8 +215,8 @@ public final class TavernBrewGameTests {
         BarrelBlockEntity barrel = (BarrelBlockEntity) level.getBlockEntity(barrelAbs);
         helper.assertTrue(barrel != null, "Expected BarrelBlockEntity");
 
-        // Fresh 3-star Dark Winter Beer (preferred barrel: dark_oak, optimalAgingDays: 4)
-        BrewData fresh = new BrewData("dark_winter_beer", 100, 3, 0L, 0L, BrewData.BARREL_NONE, "Tester", false);
+        // Fresh 3-star Jagermeister (preferred barrel: dark_oak, optimalAgingDays: 4)
+        BrewData fresh = new BrewData("jagermeister", 100, 3, 0L, 0L, BrewData.BARREL_NONE, "Tester", false);
         barrel.setItem(0, BrewDrinkItem.createDrinkStack(fresh));
 
         FakePlayer player = FakePlayer.get(level, new GameProfile(UUID.randomUUID(), "BarrelTester"));
@@ -223,22 +228,37 @@ public final class TavernBrewGameTests {
         helper.assertTrue(agingData != null && agingData.isAging(), "Expected drink to start aging on barrel close");
         helper.assertTrue("dark_oak".equals(agingData.barrelType()), "Expected barrelType=dark_oak");
 
-        // Backdate world-clock agingStartEpoch by 4 aging days (simulating /tick sprint 4d)
-        long fourDays = 4L * ConfigManager.getConfig().agingDaySeconds;
-        ItemStack backdated = barrel.getItem(0);
-        backdated.set(BrewDataComponents.BREW_DATA, agingData.withAgingStarted(
-                BarrelAgingHelper.currentWorldSeconds(level) - fourDays, "dark_oak"
+        // Verify BarrelData zero-tick batch passport stored on BarrelBlockEntity
+        BarrelData passport = ((BarrelPassportHolder) barrel).tavernbrew$getPassport();
+        helper.assertTrue(passport != null && passport.woodType() == BarrelWood.DARK_OAK,
+                "Expected BarrelData passport with DARK_OAK stored on BarrelBlockEntity");
+
+        // Backdate Unix-epoch passport by 8 real days -> must reach VINTAGE with glint!
+        long eightDaysSec = 8L * 24L * 3600L;
+        long pastStart = Instant.now().getEpochSecond() - eightDaysSec;
+        ((BarrelPassportHolder) barrel).tavernbrew$setPassport(new BarrelData(
+                passport.recipeId(), passport.brewerUuid(), passport.brewerName(),
+                pastStart, 0.90f, BarrelWood.DARK_OAK, barrelAbs.getY(), level.dimension().identifier()
         ));
 
-        // Open barrel -> triggers BarrelBlockEntityMixin.startOpen -> finalizes aging to 5 stars
+        // Open barrel -> triggers BarrelBlockEntityMixin.startOpen -> finalizes VINTAGE permanently
         barrel.startOpen(player);
-        BrewData agedData = barrel.getItem(0).get(BrewDataComponents.BREW_DATA);
+        ItemStack finalizedStack = barrel.getItem(0);
+        BrewData agedData = finalizedStack.get(BrewDataComponents.BREW_DATA);
         helper.assertTrue(agedData != null && !agedData.isAging(), "Expected aging finalized on barrel open");
-        helper.assertTrue(agedData.stars() == 5, "Expected 5 stars after 4 days in dark_oak barrel, got " + agedData.stars());
-        helper.assertTrue(agedData.agedSeconds() >= fourDays, "Expected agedSeconds >= 4 days");
-        barrel.stopOpen(player);
+        helper.assertTrue(agedData.resolvedAgeTier() == AgeTier.VINTAGE, "Expected VINTAGE after 8 days, got " + agedData.ageTier());
+        helper.assertTrue(Boolean.TRUE.equals(finalizedStack.get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
+                "Expected VINTAGE bottle to have enchantment glint override");
+        helper.assertTrue(agedData.stars() == 5, "Expected 5 stars for VINTAGE, got " + agedData.stars());
+        helper.assertTrue(agedData.agedSeconds() >= eightDaysSec - 5, "Expected agedSeconds >= 8 days");
 
-        // Also test BLANK Spruce Wall Sign auto-detection with Lvivske Rizdvyane
+        // Re-closing barrel with an already finalized bottle must NOT re-age or overwrite its history
+        barrel.stopOpen(player);
+        BrewData afterReclose = barrel.getItem(0).get(BrewDataComponents.BREW_DATA);
+        helper.assertTrue(afterReclose != null && !afterReclose.isAging() && afterReclose.resolvedAgeTier() == AgeTier.VINTAGE,
+                "Finalized bottle must stay permanently sealed and never re-age");
+
+        // Also test BLANK Spruce Wall Sign auto-detection + legacy world-clock backward compatibility with Lvivske Rizdvyane
         BlockPos spruceBarrelRel = new BlockPos(1, 2, 3);
         BlockPos spruceSignRel = new BlockPos(2, 2, 3);
         BlockPos spruceBarrelAbs = helper.absolutePos(spruceBarrelRel);
@@ -391,7 +411,7 @@ public final class TavernBrewGameTests {
                     "brew_drink", "recipe_book", "slop",
                     "mulled_wine", "mead", "dark_winter_beer", "eggnog",
                     "apple_cider", "frost_tincture", "pale_beer", "tavern_ale",
-                    "whiskey", "jagermeister", "lvivske_rizdvyane", "revo"
+                    "whiskey", "jagermeister", "lvivske_rizdvyane", "revo", "crimson_nectar"
             };
 
             try (ZipFile zip = new ZipFile(packPath.toFile())) {
@@ -518,5 +538,86 @@ public final class TavernBrewGameTests {
                 helper.succeed();
             });
         });
+    }
+
+    @GameTest
+    public void brewDebugSimulateCraftLoreGlintAndTripFallback(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+
+        ServerPlayer player = helper.makeMockServerPlayerInLevel();
+        player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+        player.getInventory().clearContent();
+        player.removeAllEffects();
+
+        CommandSourceStack opSource = server.createCommandSourceStack().withEntity(player);
+
+        // 1. Simulate Vintage Dark Oak Cellar Whiskey (126h = 5.25d at Y=-24 -> VINTAGE!)
+        server.getCommands().performPrefixedCommand(opSource,
+                "/brewdebug simulate whiskey 126 dark_oak -24 minecraft:overworld");
+
+        ItemStack vintageBottle = ItemStack.EMPTY;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack s = player.getInventory().getItem(i);
+            if (s.is(BrewItems.BREW_DRINK)) {
+                vintageBottle = s;
+                break;
+            }
+        }
+        helper.assertTrue(!vintageBottle.isEmpty(), "Expected /brewdebug simulate to give a vintage whiskey bottle");
+        BrewData vData = vintageBottle.get(BrewDataComponents.BREW_DATA);
+        helper.assertTrue(vData != null && vData.resolvedAgeTier() == AgeTier.VINTAGE,
+                "Expected VINTAGE tier for 126h cellar whiskey, got " + (vData != null ? vData.ageTier() : "null"));
+        helper.assertTrue(Boolean.TRUE.equals(vintageBottle.get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
+                "Expected VINTAGE bottle to have enchantment glint override");
+
+        var lore = vintageBottle.get(DataComponents.LORE);
+        helper.assertTrue(lore != null && lore.lines().size() >= 4, "Expected rich craft lore lines");
+        String joinedLore = lore.lines().stream().map(Component::getString).reduce("", (a, b) -> a + "\n" + b);
+        helper.assertTrue(joinedLore.contains("Бочка:") && joinedLore.contains("Погреб") && joinedLore.contains("-24"),
+                "Expected barrel wood + Cellar + Y=-24 in lore, got: " + joinedLore);
+        helper.assertTrue(joinedLore.contains("Выдержка:") && joinedLore.contains("Винтаж"),
+                "Expected aging duration + Vintage marker in lore, got: " + joinedLore);
+        helper.assertTrue(joinedLore.contains("Профиль:") && joinedLore.contains("Пивовар:"),
+                "Expected Profile + Brewer lines in lore, got: " + joinedLore);
+
+        // 2. Simulate SCORCHED Oak Nether Whiskey (20h -> 50 eff h > 30 maxSafe -> SCORCHED!)
+        player.getInventory().clearContent();
+        server.getCommands().performPrefixedCommand(opSource,
+                "/brewdebug simulate whiskey 20 oak 42 minecraft:the_nether");
+
+        ItemStack scorchedBottle = ItemStack.EMPTY;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack s = player.getInventory().getItem(i);
+            if (s.is(BrewItems.BREW_DRINK)) {
+                scorchedBottle = s;
+                break;
+            }
+        }
+        helper.assertTrue(!scorchedBottle.isEmpty(), "Expected /brewdebug simulate to give scorched Nether bottle");
+        BrewData sData = scorchedBottle.get(BrewDataComponents.BREW_DATA);
+        helper.assertTrue(sData != null && sData.isScorched(), "Expected SCORCHED flag on Nether oak whiskey");
+        helper.assertTrue(!Boolean.TRUE.equals(scorchedBottle.get(DataComponents.ENCHANTMENT_GLINT_OVERRIDE)),
+                "SCORCHED bottle must not have glint");
+
+        // Drink scorched bottle on vanilla client -> triggers vanilla ASTRAL_PLANET fallback (Nausea + Slowness + active trip)
+        BrewItems.BREW_DRINK.finishUsingItem(scorchedBottle, level, player);
+        helper.assertTrue(TripEffectService.hasActiveTrip(player.getUUID()),
+                "Expected active trip after drinking SCORCHED Nether whiskey");
+        helper.assertTrue(player.hasEffect(MobEffects.NAUSEA), "Expected vanilla Nausea fallback on scorched drink");
+        helper.assertTrue(player.hasEffect(MobEffects.SLOWNESS), "Expected Slowness I during ASTRAL_PLANET");
+
+        // Hearty snack (Cooked Beef, nutrition 8) resets active trip cleanly
+        AlcoholManager.onPlayerConsumedItem(player, new ItemStack(Items.COOKED_BEEF));
+        helper.assertTrue(!TripEffectService.hasActiveTrip(player.getUUID()),
+                "Hearty snack must reset active trip immediately");
+
+        // 3. /brewdebug trip astral + /brewdebug trip off
+        server.getCommands().performPrefixedCommand(opSource, "/brewdebug trip astral 1.0 10");
+        helper.assertTrue(TripEffectService.hasActiveTrip(player.getUUID()), "Expected /brewdebug trip astral to activate trip");
+        server.getCommands().performPrefixedCommand(opSource, "/brewdebug trip off");
+        helper.assertTrue(!TripEffectService.hasActiveTrip(player.getUUID()), "Expected /brewdebug trip off to reset trip");
+
+        helper.succeed();
     }
 }

@@ -114,14 +114,16 @@ class AlcoholSystemTest {
         ConfigManager.loadFromDirectory(tempDir);
         assertTrue(Files.exists(tempDir.resolve("config.json")));
         assertTrue(Files.exists(tempDir.resolve("recipes.json")));
-        assertEquals(12, ConfigManager.getRecipes().size());
+        assertEquals(13, ConfigManager.getRecipes().size());
         assertTrue(ConfigManager.getRecipe("mulled_wine").isPresent());
         assertTrue(ConfigManager.getRecipe("frost_tincture").isPresent());
         assertTrue(ConfigManager.getRecipe("whiskey").isPresent());
         assertTrue(ConfigManager.getRecipe("jagermeister").isPresent());
         assertTrue(ConfigManager.getRecipe("lvivske_rizdvyane").isPresent());
         assertTrue(ConfigManager.getRecipe("revo").isPresent());
+        assertTrue(ConfigManager.getRecipe("crimson_nectar").isPresent());
         assertTrue(ConfigManager.getRecipe("revo").orElseThrow().isRevoEscalation());
+        assertTrue(ConfigManager.getRecipe("crimson_nectar").orElseThrow().psychedelic);
     }
 
     @Test
@@ -150,12 +152,13 @@ class AlcoholSystemTest {
                 """);
 
         ConfigManager.loadFromDirectory(tempDir);
-        assertEquals(12, ConfigManager.getRecipes().size());
+        assertEquals(13, ConfigManager.getRecipes().size());
         assertEquals("Авторский Глинтвейн", ConfigManager.getRecipe("mulled_wine").orElseThrow().displayName);
         assertTrue(ConfigManager.getRecipe("whiskey").isPresent());
         assertTrue(ConfigManager.getRecipe("jagermeister").isPresent());
         assertTrue(ConfigManager.getRecipe("lvivske_rizdvyane").isPresent());
         assertTrue(ConfigManager.getRecipe("revo").isPresent());
+        assertTrue(ConfigManager.getRecipe("crimson_nectar").isPresent());
         assertTrue(ConfigManager.getRecipe("revo").orElseThrow().isRevoEscalation());
         assertEquals(TavernBrewConfig.CURRENT_RECIPES_SCHEMA_VERSION, ConfigManager.getConfig().recipesSchemaVersion);
     }

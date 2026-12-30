@@ -7,6 +7,7 @@ import com.tavernbrew.config.ConfigManager;
 import com.tavernbrew.config.TavernBrewConfig;
 import com.tavernbrew.item.BrewDrinkItem;
 import com.tavernbrew.item.BrewItems;
+import com.tavernbrew.network.TripEffectService;
 import net.fabricmc.fabric.api.entity.event.v1.EntitySleepEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -53,11 +54,12 @@ public final class AlcoholManager {
                 bacGain = 8.0;
             } else {
                 int stars = Math.clamp(ctx.data().stars(), 1, 5);
-                // Slightly higher alcohol hit for better quality/aged drinks
-                bacGain = ctx.recipe().alcoholStrength * (0.9 + stars * 0.04);
+                // Slightly higher alcohol hit for better quality/aged drinks, scaled by scorched/crystal modifiers
+                bacGain = ctx.recipe().alcoholStrength * (0.9 + stars * 0.04) * ctx.alcoholMultiplier();
             }
             PlayerAlcoholState state = getOrCreateState(player.getUUID());
             state.addBac(bacGain);
+            state.applyCraftDrinkModifiers(ctx.hangoverMultiplier(), ctx.negativeEffectMultiplier());
         });
 
         // Load player BAC on join
@@ -92,7 +94,7 @@ public final class AlcoholManager {
         // Single lightweight timer: runs once every 120 ticks (6 seconds)
         ServerTickEvents.END_SERVER_TICK.register(AlcoholManager::onServerTick);
 
-        // Chat slurring for drunk players (BAC >= 40)
+        // Chat slurring for drunk players (BAC >= 40) or vanilla clients in an active psychedelic trip
         ServerMessageDecoratorEvent.EVENT.register(ServerMessageDecoratorEvent.CONTENT_PHASE, (sender, message) -> {
             if (sender == null || message == null) {
                 return message;
@@ -102,10 +104,14 @@ public final class AlcoholManager {
                 return message;
             }
             PlayerAlcoholState state = ONLINE_STATES.get(sender.getUUID());
-            if (state == null || state.getBac() < config.drunkThreshold) {
+            double effectiveBac = state != null ? state.getBac() : 0.0;
+            if (TripEffectService.hasVanillaDrunkChatBoost(sender.getUUID())) {
+                effectiveBac = Math.max(effectiveBac, Math.max(85.0, config.drunkThreshold + 35.0));
+            }
+            if (effectiveBac < config.drunkThreshold) {
                 return message;
             }
-            String slurred = ChatSlurEngine.slur(message.getString(), state.getBac(), config.drunkThreshold, RANDOM);
+            String slurred = ChatSlurEngine.slur(message.getString(), effectiveBac, config.drunkThreshold, RANDOM);
             return Component.literal(slurred).setStyle(message.getStyle());
         });
 
@@ -123,10 +129,17 @@ public final class AlcoholManager {
             if (entity instanceof ServerPlayer player) {
                 PlayerAlcoholState state = ONLINE_STATES.get(player.getUUID());
                 if (state != null && state.onStopSleep()) {
-                    int durationTicks = Math.max(20, ConfigManager.getConfig().hangoverDurationSeconds * 20);
-                    player.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, durationTicks, 0));
-                    player.sendOverlayMessage(Component.literal("Вы проснулись с похмельем... Поможет молоко или закуска.")
-                            .withStyle(ChatFormatting.YELLOW));
+                    double hangoverMult = state.getHangoverMultiplier();
+                    if (hangoverMult <= 0.15) {
+                        state.setHangoverActive(false);
+                        player.sendOverlayMessage(Component.literal("✦ Благородная выдержка уберегла вас от похмелья!")
+                                .withStyle(ChatFormatting.GREEN));
+                    } else {
+                        int durationTicks = Math.max(20, (int) Math.round(ConfigManager.getConfig().hangoverDurationSeconds * 20.0 * hangoverMult));
+                        player.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, durationTicks, 0));
+                        player.sendOverlayMessage(Component.literal("Вы проснулись с похмельем... Поможет молоко или закуска.")
+                                .withStyle(ChatFormatting.YELLOW));
+                    }
                 }
             }
         });
@@ -238,13 +251,25 @@ public final class AlcoholManager {
         if (stack.isEmpty() || stack.is(BrewItems.BREW_DRINK)) {
             return;
         }
+
+        TavernBrewConfig config = ConfigManager.getConfig();
+        boolean isMilkOrCure = stack.is(Items.MILK_BUCKET) || stack.is(BrewTags.HANGOVER_CURE);
+        boolean isSoberingSnack = stack.is(BrewTags.SOBERING_FOOD);
+        var foodProps = stack.get(DataComponents.FOOD);
+        boolean isHeartySnack = foodProps != null && foodProps.nutrition() >= config.tripResetFoodMinNutrition;
+
+        if (isMilkOrCure || isSoberingSnack || isHeartySnack) {
+            if (TripEffectService.hasActiveTrip(player.getUUID())) {
+                TripEffectService.resetTrip(player, false);
+            }
+        }
+
         PlayerAlcoholState state = ONLINE_STATES.get(player.getUUID());
         if (state == null || state.isEmpty()) {
             return;
         }
 
-        TavernBrewConfig config = ConfigManager.getConfig();
-        if (stack.is(Items.MILK_BUCKET) || stack.is(BrewTags.HANGOVER_CURE)) {
+        if (isMilkOrCure) {
             boolean hadHangover = state.isHangoverActive();
             boolean hadRevo = state.getRevoCount() > 0;
             state.cureHangover(config.hangoverCureBacReduction);
@@ -254,9 +279,9 @@ public final class AlcoholManager {
                 player.sendOverlayMessage(Component.literal(hadRevo ? "Похмелье и эффект REVO сняты!" : "Похмелье снято!")
                         .withStyle(ChatFormatting.GREEN));
             }
-        } else if (stack.is(BrewTags.SOBERING_FOOD)) {
+        } else if (isSoberingSnack) {
             state.reduceBac(config.soberingFoodBacReduction);
-        } else if (stack.has(DataComponents.FOOD)) {
+        } else if (foodProps != null) {
             state.reduceBac(config.foodBacReduction);
         }
 
@@ -304,12 +329,13 @@ public final class AlcoholManager {
             }
 
             PlayerAlcoholState.Stage stage = state.getStage(config);
-            applyStageEffects(player, stage, config, skipDecoratives);
+            applyStageEffects(player, state, stage, config, skipDecoratives);
         }
     }
 
     private static void applyStageEffects(
             ServerPlayer player,
+            PlayerAlcoholState state,
             PlayerAlcoholState.Stage stage,
             TavernBrewConfig config,
             boolean skipDecoratives
@@ -343,8 +369,11 @@ public final class AlcoholManager {
                 }
             }
             case WASTED -> {
-                player.addEffect(new MobEffectInstance(MobEffects.NAUSEA, 20 * 12, 0, false, false, true));
-                player.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, 20 * 8, 0, false, false, true));
+                double negMult = state.getNegativeEffectMultiplier();
+                int nauseaTicks = Math.max(40, (int) Math.round(20 * 12 * negMult));
+                int slowTicks = Math.max(40, (int) Math.round(20 * 8 * negMult));
+                player.addEffect(new MobEffectInstance(MobEffects.NAUSEA, nauseaTicks, 0, false, false, true));
+                player.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, slowTicks, 0, false, false, true));
                 if (!skipDecoratives && RANDOM.nextDouble() < 0.4) {
                     level.playSound(null, player.blockPosition(), SoundEvents.PLAYER_BURP,
                             SoundSource.PLAYERS, 0.7f, 0.8f);
