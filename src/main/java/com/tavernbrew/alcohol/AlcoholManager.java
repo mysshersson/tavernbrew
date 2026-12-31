@@ -185,8 +185,10 @@ public final class AlcoholManager {
             player.removeEffect(MobEffects.JUMP_BOOST);
             player.removeEffect(MobEffects.STRENGTH);
 
-            // Brutal nausea ("лютая тошнота") + heavy crash debuffs
-            player.addEffect(new MobEffectInstance(MobEffects.NAUSEA, 20 * 45, 1, false, true, true));
+            // Brutal crash debuffs: on vanilla clients inflict Nausea II; on mousevs clients let TINY_PLANET shader drive the visual distortion cleanly
+            if (!TripEffectService.canReceiveTripPacket(player)) {
+                player.addEffect(new MobEffectInstance(MobEffects.NAUSEA, 20 * 45, 1, false, true, true));
+            }
             player.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, 20 * 25, 1, false, true, true));
             player.addEffect(new MobEffectInstance(MobEffects.HUNGER, 20 * 25, 1, false, true, true));
             player.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 20 * 25, 0, false, true, true));
@@ -376,9 +378,13 @@ public final class AlcoholManager {
             }
             case WASTED -> {
                 double negMult = state.getNegativeEffectMultiplier();
-                int nauseaTicks = Math.max(40, (int) Math.round(20 * 12 * negMult));
                 int slowTicks = Math.max(40, (int) Math.round(20 * 8 * negMult));
-                player.addEffect(new MobEffectInstance(MobEffects.NAUSEA, nauseaTicks, 0, false, false, true));
+                if (TripEffectService.canReceiveTripPacket(player)) {
+                    TripEffectService.sustainWastedSway(player);
+                } else {
+                    int nauseaTicks = Math.max(40, (int) Math.round(20 * 12 * negMult));
+                    player.addEffect(new MobEffectInstance(MobEffects.NAUSEA, nauseaTicks, 0, false, false, true));
+                }
                 player.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, slowTicks, 0, false, false, true));
                 if (!skipDecoratives && random.nextDouble() < 0.4) {
                     level.playSound(null, player.blockPosition(), SoundEvents.PLAYER_BURP,

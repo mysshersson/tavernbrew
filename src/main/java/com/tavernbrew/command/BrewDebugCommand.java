@@ -80,6 +80,8 @@ public final class BrewDebugCommand {
 
     private static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
         var tripNode = Commands.literal("trip")
+                .then(Commands.literal("status")
+                        .executes(ctx -> executeTripStatus(ctx.getSource())))
                 .then(Commands.literal("off")
                         .executes(ctx -> executeTrip(ctx.getSource(), TripEffectPayload.MODE_NONE, 0.0f, 0)))
                 .then(buildTripSubcommand("sway", TripEffectPayload.MODE_SWAY, 0.6f, 15))
@@ -199,6 +201,30 @@ public final class BrewDebugCommand {
                         result.effectiveHours(),
                         tagsSummary
                 )).withStyle(ChatFormatting.GRAY)), false);
+        return 1;
+    }
+
+    private static int executeTripStatus(CommandSourceStack source) {
+        if (!(source.getEntity() instanceof ServerPlayer player)) {
+            source.sendFailure(Component.literal("Команда /brewdebug trip status доступна только игрокам."));
+            return 0;
+        }
+        TripEffectService.ClientTripStatus st = TripEffectService.inspectClientStatus(player);
+        String channelState = st.supportsMouseVs()
+                ? "ПОДКЛЮЧЕН (канал brewing:trip_effect зарегистрирован клиентом)"
+                : "НЕ ОБНАРУЖЕН (ванильный фоллбэк → только тошнота)";
+        String activeState = st.activeMode() != null
+                ? st.activeMode() + " (осталось ~" + st.remainingSeconds() + " сек., " + (st.vanillaFallback() ? "ваниль" : "mousevs") + ")"
+                : "нет";
+        int color = st.supportsMouseVs() ? 0x51CF66 : 0xFF922B;
+        source.sendSuccess(() -> Component.literal("✦ mousevs связка: " + channelState
+                        + " • Канал-регистраций клиента: " + st.sendableChannelCount()
+                        + " • Активный трип: " + activeState)
+                .withStyle(style -> style.withColor(TextColor.fromRgb(color))), false);
+        if (!st.supportsMouseVs()) {
+            source.sendSuccess(() -> Component.literal("ℹ Установи mousevs-1.1.0.jar в клиентскую папку mods/ и перезайди на сервер.")
+                    .withStyle(ChatFormatting.GRAY), false);
+        }
         return 1;
     }
 

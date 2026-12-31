@@ -699,11 +699,26 @@ public final class TavernBrewGameTests {
         helper.assertTrue(!TripEffectService.hasActiveTrip(player.getUUID()),
                 "Hearty snack must reset active trip immediately");
 
-        // 3. /brewdebug trip astral + /brewdebug trip off
+        // 3. /brewdebug trip status, astral, off + 6-field TripEffectPayload codec round-trip check
+        server.getCommands().performPrefixedCommand(opSource, "/brewdebug trip status");
         server.getCommands().performPrefixedCommand(opSource, "/brewdebug trip astral 1.0 10");
         helper.assertTrue(TripEffectService.hasActiveTrip(player.getUUID()), "Expected /brewdebug trip astral to activate trip");
         server.getCommands().performPrefixedCommand(opSource, "/brewdebug trip off");
         helper.assertTrue(!TripEffectService.hasActiveTrip(player.getUUID()), "Expected /brewdebug trip off to reset trip");
+
+        io.netty.buffer.ByteBuf wireBuf = io.netty.buffer.Unpooled.buffer();
+        try {
+            var encoded = new com.tavernbrew.network.TripEffectPayload(
+                    com.tavernbrew.network.TripEffectPayload.MODE_ASTRAL_PLANET,
+                    1.0f, 0.45f, 400, 50, 165.0f
+            );
+            com.tavernbrew.network.TripEffectPayload.CODEC.encode(wireBuf, encoded);
+            var decoded = com.tavernbrew.network.TripEffectPayload.CODEC.decode(wireBuf);
+            helper.assertTrue(wireBuf.readableBytes() == 0, "Expected 0 trailing bytes after 6-field TripEffectPayload decode");
+            helper.assertTrue(encoded.equals(decoded), "Expected exact TripEffectPayload 6-field round-trip equality");
+        } finally {
+            wireBuf.release();
+        }
 
         // 4. Drinking a single Jagermeister or Whiskey immediately triggers TINY_PLANET trip!
         BrewData jagerData = new BrewData("jagermeister", 100, 5, 0L, 0L, "dark_oak", "Bartender", true);

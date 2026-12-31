@@ -1,5 +1,6 @@
 package com.tavernbrew.network;
 
+import com.tavernbrew.TavernBrewMod;
 import com.tavernbrew.aging.AgeTier;
 import com.tavernbrew.component.BrewData;
 import com.tavernbrew.config.BrewRecipe;
@@ -171,15 +172,26 @@ public final class TripEffectService {
             return;
         }
 
-        // 4. Strong intoxication (BAC >= 40) or moderately strong drinks (strength >= 22) -> SWAY (0.4..0.7)
-        if (resultingBac >= config.drunkThreshold || strength >= 22) {
-            float intensity = (float) Math.clamp(0.4 + Math.max(0.0, (resultingBac - config.drunkThreshold) / 100.0) * 0.5, 0.4, 0.7);
+        // 4. Strong intoxication (BAC >= drunkThreshold - 5) or moderately strong drinks (strength >= 22) -> SWAY (0.4..0.7)
+        double swayBacThreshold = Math.max(25.0, config.drunkThreshold - 5.0);
+        if (resultingBac >= swayBacThreshold || strength >= 22) {
+            float intensity = (float) Math.clamp(0.4 + Math.max(0.0, (resultingBac - swayBacThreshold) / 100.0) * 0.5, 0.4, 0.7);
             int baseDuration = (int) Math.round(260.0 * negScale);
             sendTrip(player, TripEffectPayload.MODE_SWAY, intensity, 0.85f, Math.max(120, baseDuration), 40, 0.0f, bifrost);
         } else if (bifrost && !canReceiveTripPacket(player)) {
             // Subtle Bifrost shimmer particles on vanilla client even on light drinks
             spawnBifrostParticles(player.level(), player);
         }
+    }
+
+    /**
+     * Sustains a smooth mousevs SWAY effect while BAC is in WASTED stage instead of piling vanilla nausea on top.
+     */
+    public static void sustainWastedSway(ServerPlayer player) {
+        if (!canReceiveTripPacket(player) || hasActiveTrip(player.getUUID())) {
+            return;
+        }
+        sendTrip(player, TripEffectPayload.MODE_SWAY, 0.68f, 0.90f, 160, 30, 0.0f, false);
     }
 
     public static boolean sendTrip(
@@ -292,13 +304,48 @@ public final class TripEffectService {
         }
     }
 
+    public record ClientTripStatus(
+            boolean supportsMouseVs,
+            int sendableChannelCount,
+            @Nullable String activeMode,
+            boolean vanillaFallback,
+            long remainingSeconds
+    ) {}
+
+    public static ClientTripStatus inspectClientStatus(ServerPlayer player) {
+        boolean supports = canReceiveTripPacket(player);
+        int channelCount = 0;
+        if (player != null && player.connection != null) {
+            try {
+                channelCount = ServerPlayNetworking.getSendable(player).size();
+            } catch (Exception ignored) {
+                channelCount = 0;
+            }
+        }
+        ActiveTrip trip = player != null ? ACTIVE_TRIPS.get(player.getUUID()) : null;
+        long remSec = 0L;
+        if (trip != null && player != null) {
+            long remTicks = Math.max(0L, trip.expiresGameTick() - player.level().getGameTime());
+            remSec = Math.round(remTicks / 20.0);
+        }
+        return new ClientTripStatus(
+                supports,
+                channelCount,
+                trip != null ? trip.mode() : null,
+                trip != null && trip.vanillaFallback(),
+                remSec
+        );
+    }
+
     public static boolean canReceiveTripPacket(ServerPlayer player) {
         if (player == null || player.connection == null) {
             return false;
         }
         try {
             return ServerPlayNetworking.canSend(player, TripEffectPayload.ID);
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            TavernBrewMod.LOGGER.warn("Failed to check brewing:trip_effect channel support for {}",
+                    player.getGameProfile().name(), e);
             return false;
         }
     }
