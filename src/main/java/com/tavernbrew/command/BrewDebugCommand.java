@@ -84,7 +84,12 @@ public final class BrewDebugCommand {
                         .executes(ctx -> executeTripStatus(ctx.getSource())))
                 .then(Commands.literal("off")
                         .executes(ctx -> executeTrip(ctx.getSource(), TripEffectPayload.MODE_NONE, 0.0f, 0)))
-                .then(buildTripSubcommand("sway", TripEffectPayload.MODE_SWAY, 0.6f, 15))
+                .then(buildTripSubcommand("sway", TripEffectPayload.MODE_SWAY, 0.65f, 15))
+                .then(buildTripSubcommand("double", TripEffectPayload.MODE_DOUBLE_VISION, 0.85f, 15))
+                .then(buildTripSubcommand("frost", TripEffectPayload.MODE_FROST_TUNNEL, 0.90f, 15))
+                .then(buildTripSubcommand("fever", TripEffectPayload.MODE_FEVER_DREAM, 0.90f, 15))
+                .then(buildTripSubcommand("overdrive", TripEffectPayload.MODE_NEON_OVERDRIVE, 0.95f, 15))
+                .then(buildTripSubcommand("kaleidoscope", TripEffectPayload.MODE_KALEIDOSCOPE, 0.95f, 15))
                 .then(buildTripSubcommand("planet", TripEffectPayload.MODE_TINY_PLANET, 0.85f, 15))
                 .then(buildTripSubcommand("astral", TripEffectPayload.MODE_ASTRAL_PLANET, 1.0f, 20));
 
@@ -222,7 +227,7 @@ public final class BrewDebugCommand {
                         + " • Активный трип: " + activeState)
                 .withStyle(style -> style.withColor(TextColor.fromRgb(color))), false);
         if (!st.supportsMouseVs()) {
-            source.sendSuccess(() -> Component.literal("ℹ Установи mousevs-1.1.0.jar в клиентскую папку mods/ и перезайди на сервер.")
+            source.sendSuccess(() -> Component.literal("ℹ Установи mousevs-1.2.0.jar в клиентскую папку mods/ и перезайди на сервер.")
                     .withStyle(ChatFormatting.GRAY), false);
         }
         return 1;
@@ -243,6 +248,11 @@ public final class BrewDebugCommand {
 
         float rollSpeed = switch (mode) {
             case TripEffectPayload.MODE_SWAY -> 0.85f;
+            case TripEffectPayload.MODE_DOUBLE_VISION -> 0.85f;
+            case TripEffectPayload.MODE_FROST_TUNNEL -> 0.55f;
+            case TripEffectPayload.MODE_FEVER_DREAM -> 0.70f;
+            case TripEffectPayload.MODE_NEON_OVERDRIVE -> 1.25f;
+            case TripEffectPayload.MODE_KALEIDOSCOPE -> 0.40f;
             case TripEffectPayload.MODE_TINY_PLANET -> 0.35f;
             case TripEffectPayload.MODE_ASTRAL_PLANET -> 0.45f;
             default -> 0.5f;

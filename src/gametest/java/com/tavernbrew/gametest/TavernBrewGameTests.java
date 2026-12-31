@@ -569,8 +569,8 @@ public final class TavernBrewGameTests {
                 "2nd REVO must inflict brutal Nausea II (>= 40s)");
         helper.assertTrue(player.hasEffect(MobEffects.SLOWNESS), "2nd REVO must inflict Slowness");
         helper.assertTrue(player.hasEffect(MobEffects.HUNGER), "2nd REVO must inflict Hunger");
-        helper.assertTrue("TINY_PLANET".equals(TripEffectService.getActiveTripMode(player.getUUID())),
-                "2nd REVO must trigger TINY_PLANET trip effect");
+        helper.assertTrue("NEON_OVERDRIVE".equals(TripEffectService.getActiveTripMode(player.getUUID())),
+                "2nd REVO must trigger NEON_OVERDRIVE trip effect, got " + TripEffectService.getActiveTripMode(player.getUUID()));
         helper.assertTrue(AlcoholManager.getStateSnapshot(player.getUUID()).getRevoCount() == 2, "Expected revoCount == 2 after 2nd bottle");
 
         // 3rd bottle: instant death + counter reset to 0 + trip reset
@@ -699,10 +699,23 @@ public final class TavernBrewGameTests {
         helper.assertTrue(!TripEffectService.hasActiveTrip(player.getUUID()),
                 "Hearty snack must reset active trip immediately");
 
-        // 3. /brewdebug trip status, astral, off + 6-field TripEffectPayload codec round-trip check
+        // 3. /brewdebug trip status + all 8 modes + off + 6-field TripEffectPayload codec round-trip check
         server.getCommands().performPrefixedCommand(opSource, "/brewdebug trip status");
-        server.getCommands().performPrefixedCommand(opSource, "/brewdebug trip astral 1.0 10");
-        helper.assertTrue(TripEffectService.hasActiveTrip(player.getUUID()), "Expected /brewdebug trip astral to activate trip");
+        String[][] debugModes = {
+                {"sway", "SWAY"},
+                {"double", "DOUBLE_VISION"},
+                {"frost", "FROST_TUNNEL"},
+                {"fever", "FEVER_DREAM"},
+                {"overdrive", "NEON_OVERDRIVE"},
+                {"kaleidoscope", "KALEIDOSCOPE"},
+                {"planet", "TINY_PLANET"},
+                {"astral", "ASTRAL_PLANET"}
+        };
+        for (String[] pair : debugModes) {
+            server.getCommands().performPrefixedCommand(opSource, "/brewdebug trip " + pair[0] + " 0.9 10");
+            helper.assertTrue(pair[1].equals(TripEffectService.getActiveTripMode(player.getUUID())),
+                    "Expected /brewdebug trip " + pair[0] + " -> " + pair[1] + ", got " + TripEffectService.getActiveTripMode(player.getUUID()));
+        }
         server.getCommands().performPrefixedCommand(opSource, "/brewdebug trip off");
         helper.assertTrue(!TripEffectService.hasActiveTrip(player.getUUID()), "Expected /brewdebug trip off to reset trip");
 
@@ -720,17 +733,33 @@ public final class TavernBrewGameTests {
             wireBuf.release();
         }
 
-        // 4. Drinking a single Jagermeister or Whiskey immediately triggers TINY_PLANET trip!
+        // 4. Signature trip modes per spirit: Jagermeister -> FEVER_DREAM, Frost Tincture -> FROST_TUNNEL, Whiskey -> TINY_PLANET, Aged Crimson Nectar -> KALEIDOSCOPE
         BrewData jagerData = new BrewData("jagermeister", 100, 5, 0L, 0L, "dark_oak", "Bartender", true);
         BrewItems.BREW_DRINK.finishUsingItem(BrewDrinkItem.createDrinkStack(jagerData), level, player);
-        helper.assertTrue("TINY_PLANET".equals(TripEffectService.getActiveTripMode(player.getUUID())),
-                "Jagermeister must immediately trigger TINY_PLANET trip, got " + TripEffectService.getActiveTripMode(player.getUUID()));
+        helper.assertTrue("FEVER_DREAM".equals(TripEffectService.getActiveTripMode(player.getUUID())),
+                "Jagermeister must trigger FEVER_DREAM trip, got " + TripEffectService.getActiveTripMode(player.getUUID()));
+        TripEffectService.resetTrip(player, false);
+
+        BrewData frostData = new BrewData("frost_tincture", 100, 5, 0L, 0L, "oak", "Bartender", true);
+        BrewItems.BREW_DRINK.finishUsingItem(BrewDrinkItem.createDrinkStack(frostData), level, player);
+        helper.assertTrue("FROST_TUNNEL".equals(TripEffectService.getActiveTripMode(player.getUUID())),
+                "Frost Tincture must trigger FROST_TUNNEL trip, got " + TripEffectService.getActiveTripMode(player.getUUID()));
         TripEffectService.resetTrip(player, false);
 
         BrewData whiskeyData = new BrewData("whiskey", 100, 5, 0L, 0L, "oak", "Bartender", true);
         BrewItems.BREW_DRINK.finishUsingItem(BrewDrinkItem.createDrinkStack(whiskeyData), level, player);
         helper.assertTrue("TINY_PLANET".equals(TripEffectService.getActiveTripMode(player.getUUID())),
-                "Whiskey (36% strong spirit) must immediately trigger TINY_PLANET trip");
+                "Whiskey (36% strong spirit) must trigger TINY_PLANET trip, got " + TripEffectService.getActiveTripMode(player.getUUID()));
+        TripEffectService.resetTrip(player, false);
+
+        BrewData agedCrimson = new BrewData(
+                "crimson_nectar", 95, 5, 0L, 86400L * 2, "crimson", "Bartender", true,
+                player.getUUID().toString(), Instant.now().getEpochSecond() - 86400L * 2, 40,
+                "minecraft:the_nether", AgeTier.AGED.name(), 0.85f, List.of(BrewData.TAG_PSYCHEDELIC)
+        );
+        BrewItems.BREW_DRINK.finishUsingItem(BrewDrinkItem.createDrinkStack(agedCrimson), level, player);
+        helper.assertTrue("KALEIDOSCOPE".equals(TripEffectService.getActiveTripMode(player.getUUID())),
+                "Aged Crimson Nectar must trigger KALEIDOSCOPE trip, got " + TripEffectService.getActiveTripMode(player.getUUID()));
         TripEffectService.resetTrip(player, false);
 
         helper.succeed();

@@ -42,7 +42,12 @@ public final class TripEffectService {
         }
 
         boolean isPsychedelic() {
-            return TripEffectPayload.MODE_TINY_PLANET.equals(mode) || isAstral();
+            return TripEffectPayload.MODE_TINY_PLANET.equals(mode)
+                    || TripEffectPayload.MODE_KALEIDOSCOPE.equals(mode)
+                    || TripEffectPayload.MODE_FEVER_DREAM.equals(mode)
+                    || TripEffectPayload.MODE_FROST_TUNNEL.equals(mode)
+                    || TripEffectPayload.MODE_NEON_OVERDRIVE.equals(mode)
+                    || isAstral();
         }
     }
 
@@ -104,18 +109,22 @@ public final class TripEffectService {
     }
 
     /**
-     * Triggers an intense spherical trip effect on the 2nd bottle of REVO Energy ("лютая тошнота").
+     * Triggers an adrenaline-crash NEON_OVERDRIVE effect on the 2nd bottle of REVO Energy.
      */
     public static void applyRevoSecondBottleTrip(ServerPlayer player) {
-        sendTrip(player, TripEffectPayload.MODE_TINY_PLANET, 0.95f, 0.55f, 500, 40, 0.0f, false);
+        sendTrip(player, TripEffectPayload.MODE_NEON_OVERDRIVE, 0.95f, 1.25f, 500, 35, 0.0f, false);
     }
 
     /**
-     * Computes and triggers the appropriate trip effect (or vanilla fallback) after drinking a BrewDrinkItem:
-     * - SCORCHED / Vintage+ PSYCHEDELIC: ASTRAL_PLANET (intensity 1.0, 300..500 ticks, maxAltitude 160..175) + Slowness I + portal particles
-     * - PSYCHEDELIC (FRESH/AGED): TINY_PLANET (0.75..0.95), boosted when bifrostInfused
-     * - Jagermeister, Frost Tincture, Whiskey & very strong spirits (strength >= 35) or WASTED BAC: TINY_PLANET
-     * - Strong intoxication (BAC >= 40) or moderately strong drinks (strength >= 22): SWAY (0.4..0.7)
+     * Computes and triggers a drink's signature visual trip effect (or vanilla fallback):
+     * - SCORCHED / Vintage+ PSYCHEDELIC: ASTRAL_PLANET (160..175m sky lift + planet)
+     * - Aged PSYCHEDELIC (Crimson Nectar / Nether barrel): KALEIDOSCOPE (6-fold rotating mirror)
+     * - Fresh PSYCHEDELIC: TINY_PLANET
+     * - Frost Tincture or Bifrost-infused winter/strong drink: FROST_TUNNEL (crystalline ice warp)
+     * - Jagermeister: FEVER_DREAM (liquid melting waves + hue cycling)
+     * - Whiskey & other very strong spirits (>= 35%): TINY_PLANET
+     * - Heavy classic drunkenness (BAC >= 55): DOUBLE_VISION (ghosted drunk split)
+     * - Moderate intoxication (BAC >= 35) or >= 22% drinks: SWAY
      */
     public static void applyDrinkTrip(
             ServerPlayer player,
@@ -132,6 +141,7 @@ public final class TripEffectService {
         boolean scorched = data.isScorched();
         boolean psychedelic = data.isPsychedelic() || (recipe != null && recipe.psychedelic);
         boolean bifrost = data.isBifrostInfused();
+        boolean warming = recipe != null && recipe.warming;
         int strength = recipe != null ? recipe.alcoholStrength : 0;
         String recipeId = data.recipeId() != null ? data.recipeId() : "";
         double negScale = Math.clamp(negativeEffectMultiplier, 0.5, 1.5);
@@ -145,25 +155,43 @@ public final class TripEffectService {
             return;
         }
 
-        // 2. Psychedelic drinks (Crimson Nectar / Crimson or Warped Nether barrel aging)
+        // 2. Psychedelic drinks: AGED -> KALEIDOSCOPE mandala, FRESH -> TINY_PLANET
         if (psychedelic) {
-            float intensity = tier == AgeTier.AGED ? 0.90f : 0.75f;
-            int durationTicks = tier == AgeTier.AGED ? 360 : 280;
-            if (bifrost) {
-                intensity = Math.min(1.0f, intensity + 0.08f);
-                durationTicks = (int) Math.round(durationTicks * 1.20);
+            if (tier == AgeTier.AGED) {
+                float intensity = bifrost ? 1.0f : 0.92f;
+                int durationTicks = bifrost ? 420 : 360;
+                sendTrip(player, TripEffectPayload.MODE_KALEIDOSCOPE, intensity, 0.40f, durationTicks, 45, 0.0f, bifrost);
+            } else {
+                float intensity = bifrost ? 0.88f : 0.78f;
+                int durationTicks = bifrost ? 340 : 280;
+                sendTrip(player, TripEffectPayload.MODE_TINY_PLANET, intensity, 0.35f, durationTicks, 45, 0.0f, bifrost);
             }
-            sendTrip(player, TripEffectPayload.MODE_TINY_PLANET, intensity, 0.35f, durationTicks, 45, 0.0f, bifrost);
             return;
         }
 
-        // 3. Particularly strong spirits (Jagermeister, Frost Tincture, Whiskey, or any >= 35% alcohol drink)
-        boolean isVeryStrongSpirit = strength >= 35
-                || "jagermeister".equals(recipeId)
-                || "frost_tincture".equals(recipeId)
-                || "whiskey".equals(recipeId);
-        if (isVeryStrongSpirit || resultingBac >= config.wastedThreshold) {
-            float baseIntensity = strength >= 38 ? 0.90f : (strength >= 35 ? 0.82f : 0.78f);
+        // 3. Frost Tincture or Bifrost-infused winter/strong drink -> FROST_TUNNEL
+        if ("frost_tincture".equals(recipeId) || (bifrost && (strength >= 18 || warming))) {
+            float intensity = "frost_tincture".equals(recipeId) ? 0.92f : 0.82f;
+            if (tier == AgeTier.VINTAGE || tier == AgeTier.GRAND_RESERVE || bifrost) {
+                intensity = Math.min(1.0f, intensity + 0.06f);
+            }
+            int durationTicks = (int) Math.round(340.0 * negScale);
+            sendTrip(player, TripEffectPayload.MODE_FROST_TUNNEL, intensity, 0.55f, Math.max(200, durationTicks), 40, 0.0f, bifrost);
+            return;
+        }
+
+        // 4. Jagermeister -> FEVER_DREAM (herbal psychedelic waves + hue cycling)
+        if ("jagermeister".equals(recipeId)) {
+            float intensity = (tier == AgeTier.VINTAGE || tier == AgeTier.GRAND_RESERVE || resultingBac >= config.wastedThreshold)
+                    ? 0.95f : 0.85f;
+            int durationTicks = (int) Math.round(360.0 * negScale);
+            sendTrip(player, TripEffectPayload.MODE_FEVER_DREAM, intensity, 0.70f, Math.max(200, durationTicks), 40, 0.0f, bifrost);
+            return;
+        }
+
+        // 5. Whiskey & other very strong spirits (>= 35%) -> TINY_PLANET
+        if ("whiskey".equals(recipeId) || strength >= 35) {
+            float baseIntensity = strength >= 38 ? 0.90f : 0.82f;
             if (tier == AgeTier.VINTAGE || tier == AgeTier.GRAND_RESERVE || resultingBac >= config.wastedThreshold) {
                 baseIntensity = Math.min(1.0f, baseIntensity + 0.10f);
             }
@@ -172,10 +200,19 @@ public final class TripEffectService {
             return;
         }
 
-        // 4. Strong intoxication (BAC >= drunkThreshold - 5) or moderately strong drinks (strength >= 22) -> SWAY (0.4..0.7)
+        // 6. Heavy classic drunkenness (BAC >= 55) -> DOUBLE_VISION
+        double doubleVisionThreshold = Math.max(50.0, config.wastedThreshold - 20.0);
+        if (resultingBac >= doubleVisionThreshold) {
+            float intensity = (float) Math.clamp(0.62 + Math.max(0.0, (resultingBac - doubleVisionThreshold) / 50.0) * 0.35, 0.62, 0.95);
+            int durationTicks = (int) Math.round(320.0 * negScale);
+            sendTrip(player, TripEffectPayload.MODE_DOUBLE_VISION, intensity, 0.85f, Math.max(180, durationTicks), 40, 0.0f, bifrost);
+            return;
+        }
+
+        // 7. Moderate intoxication (BAC >= drunkThreshold - 5) or >= 22% drinks -> SWAY (0.45..0.72)
         double swayBacThreshold = Math.max(25.0, config.drunkThreshold - 5.0);
         if (resultingBac >= swayBacThreshold || strength >= 22) {
-            float intensity = (float) Math.clamp(0.4 + Math.max(0.0, (resultingBac - swayBacThreshold) / 100.0) * 0.5, 0.4, 0.7);
+            float intensity = (float) Math.clamp(0.45 + Math.max(0.0, (resultingBac - swayBacThreshold) / 80.0) * 0.35, 0.45, 0.72);
             int baseDuration = (int) Math.round(260.0 * negScale);
             sendTrip(player, TripEffectPayload.MODE_SWAY, intensity, 0.85f, Math.max(120, baseDuration), 40, 0.0f, bifrost);
         } else if (bifrost && !canReceiveTripPacket(player)) {
@@ -185,13 +222,14 @@ public final class TripEffectService {
     }
 
     /**
-     * Sustains a smooth mousevs SWAY effect while BAC is in WASTED stage instead of piling vanilla nausea on top.
+     * Sustains classic drunken DOUBLE_VISION on mousevs clients while BAC is in WASTED stage
+     * instead of piling vanilla nausea on top.
      */
     public static void sustainWastedSway(ServerPlayer player) {
         if (!canReceiveTripPacket(player) || hasActiveTrip(player.getUUID())) {
             return;
         }
-        sendTrip(player, TripEffectPayload.MODE_SWAY, 0.68f, 0.90f, 160, 30, 0.0f, false);
+        sendTrip(player, TripEffectPayload.MODE_DOUBLE_VISION, 0.78f, 0.85f, 180, 30, 0.0f, false);
     }
 
     public static boolean sendTrip(
@@ -273,7 +311,13 @@ public final class TripEffectService {
             spawnAstralParticles(level, player);
             player.sendOverlayMessage(Component.literal("✦ Реальность плывёт... (астральный трип)")
                     .withStyle(style -> style.withColor(TextColor.fromRgb(0xC77DFF))));
-        } else if (TripEffectPayload.MODE_TINY_PLANET.equals(normalizedMode)) {
+        } else if (TripEffectPayload.MODE_FROST_TUNNEL.equals(normalizedMode)) {
+            spawnFrostParticles(level, player);
+        } else if (TripEffectPayload.MODE_NEON_OVERDRIVE.equals(normalizedMode)) {
+            spawnOverdriveParticles(level, player);
+        } else if (TripEffectPayload.MODE_TINY_PLANET.equals(normalizedMode)
+                || TripEffectPayload.MODE_KALEIDOSCOPE.equals(normalizedMode)
+                || TripEffectPayload.MODE_FEVER_DREAM.equals(normalizedMode)) {
             spawnPsychedelicParticles(level, player);
         }
         if (bifrostInfused) {
@@ -405,6 +449,24 @@ public final class TripEffectService {
         level.sendParticles(ParticleTypes.CRIMSON_SPORE,
                 player.getX(), player.getY() + 1.2, player.getZ(),
                 4, 0.4, 0.4, 0.4, 0.02);
+    }
+
+    private static void spawnFrostParticles(ServerLevel level, ServerPlayer player) {
+        level.sendParticles(ParticleTypes.SNOWFLAKE,
+                player.getX(), player.getY() + 1.1, player.getZ(),
+                8, 0.45, 0.5, 0.45, 0.03);
+        level.sendParticles(ParticleTypes.END_ROD,
+                player.getX(), player.getY() + 1.3, player.getZ(),
+                3, 0.3, 0.4, 0.3, 0.02);
+    }
+
+    private static void spawnOverdriveParticles(ServerLevel level, ServerPlayer player) {
+        level.sendParticles(ParticleTypes.ELECTRIC_SPARK,
+                player.getX(), player.getY() + 1.1, player.getZ(),
+                8, 0.45, 0.55, 0.45, 0.08);
+        level.sendParticles(ParticleTypes.CRIMSON_SPORE,
+                player.getX(), player.getY() + 1.2, player.getZ(),
+                5, 0.4, 0.4, 0.4, 0.03);
     }
 
     private static void spawnBifrostParticles(ServerLevel level, ServerPlayer player) {

@@ -10,11 +10,11 @@ import net.minecraft.resources.Identifier;
  * S2C CustomPayload for the mousevs client mod trip shader contract.
  * Exact channel ID: brewing:trip_effect
  * Exact field order:
- * 1. String mode ("NONE", "SWAY", "TINY_PLANET", "ASTRAL_PLANET")
+ * 1. String mode ("NONE", "SWAY", "DOUBLE_VISION", "FROST_TUNNEL", "FEVER_DREAM", "NEON_OVERDRIVE", "KALEIDOSCOPE", "TINY_PLANET", "ASTRAL_PLANET")
  * 2. float intensity (0.0f..1.0f)
- * 3. float rollSpeed (0.2f..1.2f)
+ * 3. float rollSpeed (0.2f..1.4f)
  * 4. int durationTicks
- * 5. int fadeTicks (40..60)
+ * 5. int fadeTicks (20..60)
  * 6. float maxAltitude (140.0f..180.0f for ASTRAL_PLANET, 0.0f otherwise)
  */
 public record TripEffectPayload(
@@ -27,6 +27,11 @@ public record TripEffectPayload(
 ) implements CustomPacketPayload {
     public static final String MODE_NONE = "NONE";
     public static final String MODE_SWAY = "SWAY";
+    public static final String MODE_DOUBLE_VISION = "DOUBLE_VISION";
+    public static final String MODE_FROST_TUNNEL = "FROST_TUNNEL";
+    public static final String MODE_FEVER_DREAM = "FEVER_DREAM";
+    public static final String MODE_NEON_OVERDRIVE = "NEON_OVERDRIVE";
+    public static final String MODE_KALEIDOSCOPE = "KALEIDOSCOPE";
     public static final String MODE_TINY_PLANET = "TINY_PLANET";
     public static final String MODE_ASTRAL_PLANET = "ASTRAL_PLANET";
 
